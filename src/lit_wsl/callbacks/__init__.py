@@ -1,0 +1,1 @@
+from lit_wsl.callbacks.gpu_monitoring import NvidiaGPUStatsMonitor
