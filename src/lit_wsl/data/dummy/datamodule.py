@@ -67,6 +67,7 @@ class DummyDataModule(LightningDataModule):
         self,
         dataset: Dataset | Subset,
         sampler: Sampler | Iterator | None = None,
+        collate_fn: Callable | None = None,
     ) -> DataLoader:
         """Get training loader from the dataset.
 
@@ -79,13 +80,14 @@ class DummyDataModule(LightningDataModule):
             The configured dataloader.
         """
         sampler = sampler if sampler is not None else None
+        collate_fn = collate_fn if collate_fn is not None else self.collate_fn
 
         return DataLoader(
             dataset,
             batch_size=self.batch_size,
             shuffle=self.shuffle,
             sampler=sampler,
-            collate_fn=self.collate_fn,
+            collate_fn=collate_fn,
             pin_memory=self.pin_memory,
             drop_last=self.drop_last,
             num_workers=self.num_workers,
