@@ -1,14 +1,14 @@
 from collections import OrderedDict
+from collections.abc import Callable
 import functools
 from typing import Any
 
-from torch import Tensor, nn
+from torch import nn
 
 
-# using wonder's beautiful simplification: https://stackoverflow.com/a/31174427
-def rgetattr(obj, attr, *args) -> Any:
-    def _getattr(obj, attr) -> Any:
-        return getattr(obj, attr, *args)
+def rgetattr(obj: Any, attr: str, *args: Any) -> Any:
+    def _getattr(current: Any, name: str) -> Any:
+        return getattr(current, name, *args)
 
     return functools.reduce(_getattr, [obj] + attr.split("."))
 
@@ -20,9 +20,9 @@ class IntermediateLayerGetter:
 
         Arguments:
             model: The Pytorch module to call
-            return_layers: Dictionary with the selected submodules
-            to return the output (format: {[current_module_name]: [desired_output_name]},
-            current_module_name can be a nested submodule, e.g. submodule1.submodule2.submodule3)
+            return_layers: Dictionary with the selected submodules to return.
+                Format: {[current_module_name]: [desired_output_name]}.
+                current_module_name can be nested, e.g. submodule1.submodule2.submodule3.
             keep_output: If True model_output contains the final model's output
 
         Returns:
@@ -37,30 +37,51 @@ class IntermediateLayerGetter:
         self.return_layers = return_layers
         self.keep_output = keep_output
 
-    def __call__(self, *args, **kwargs) -> tuple[OrderedDict, Any]:
-        ret = OrderedDict()
+    def __call__(self, *args: Any, **kwargs: Any) -> tuple[OrderedDict[str, Any], Any | None]:
+        ret: OrderedDict[str, Any] = OrderedDict()
+        call_counts: dict[str, int] = {}
         handles = []
+
         for name, new_name in self.return_layers.items():
-            layer = rgetattr(self._model, name)
-
-            def hook(module, input, output, new_name=new_name) -> None:
-                if new_name in ret:
-                    if type(ret[new_name]) is list:
-                        ret[new_name].append(output)
-                    else:
-                        ret[new_name] = [ret[new_name], output]
-                else:
-                    ret[new_name] = output
-
             try:
-                h = layer.register_forward_hook(hook)
-            except AttributeError as e:
-                raise AttributeError(f"Module {name} not found") from e
-            handles.append(h)
+                layer = self._resolve_module(name)
+                handle = layer.register_forward_hook(self._make_hook(new_name, ret, call_counts))
+            except AttributeError as error:
+                for registered_handle in handles:
+                    registered_handle.remove()
+                raise AttributeError(f"Module {name} not found") from error
+            except Exception:
+                for registered_handle in handles:
+                    registered_handle.remove()
+                raise
+            handles.append(handle)
 
-        output = self._model(*args, **kwargs) if self.keep_output else None
+        try:
+            model_output = self._model(*args, **kwargs)
+        finally:
+            for handle in handles:
+                handle.remove()
 
-        for h in handles:
-            h.remove()
+        return ret, model_output if self.keep_output else None
 
-        return ret, output
+    def _resolve_module(self, name: str) -> nn.Module:
+        return rgetattr(self._model, name)
+
+    @staticmethod
+    def _make_hook(
+        new_name: str,
+        ret: OrderedDict[str, Any],
+        call_counts: dict[str, int],
+    ) -> Callable[[nn.Module, tuple[Any, ...], Any], None]:
+        def hook(module: nn.Module, input: Any, output: Any) -> None:
+            call_counts[new_name] = call_counts.get(new_name, 0) + 1
+            count = call_counts[new_name]
+
+            if count == 1:
+                ret[new_name] = output
+            elif count == 2:
+                ret[new_name] = [ret[new_name], output]
+            else:
+                ret[new_name].append(output)
+
+        return hook
