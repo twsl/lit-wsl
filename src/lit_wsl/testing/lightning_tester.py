@@ -8,8 +8,7 @@ import torch
 from torch import Tensor, nn
 from torch.utils.data import DataLoader, Dataset, _utils
 
-from lit_wsl.data.datamodule import DummyDataModule
-from lit_wsl.data.dummy import DummyDataset
+from lit_wsl.data.dummy import DummyDataModule, DummyDataset
 from lit_wsl.training.stages import Stage
 
 LightningModuleType = TypeVar("LightningModuleType", bound=pl.LightningModule)
