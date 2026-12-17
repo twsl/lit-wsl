@@ -1,6 +1,7 @@
 from lit_wsl.data.dummy import DummyDataModule, DummyDataset
-
-__all__ = [
-    "DummyDataModule",
-    "DummyDataset",
-]
+from lit_wsl.data.weights import (
+    HuggingFaceWeights,
+    HuggingFaceWeightsEnum,
+    Weights,
+    WeightsEnum,
+)
