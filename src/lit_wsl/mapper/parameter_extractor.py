@@ -75,11 +75,16 @@ class ParameterExtractor:
 
         return params
 
-    def extract_from_state_dict(self, state_dict: dict[str, torch.Tensor]) -> dict[str, ParameterInfo]:
+    def extract_from_state_dict(
+        self,
+        state_dict: dict[str, torch.Tensor],
+        buffer_names: set[str] | frozenset[str] | None = None,
+    ) -> dict[str, ParameterInfo]:
         """Extract parameter information from a state dictionary.
 
         Args:
             state_dict: Dictionary mapping parameter names to tensors
+            buffer_names: Optional module buffer names to classify raw state dict entries.
 
         Returns:
             Dictionary mapping parameter names to ParameterInfo objects
@@ -94,7 +99,7 @@ class ParameterExtractor:
                     "num_batches_tracked",
                     "running_mu",
                     "running_sigma",
-                }
+                } or (buffer_names is not None and name in buffer_names)
 
                 params[name] = ParameterInfo(
                     name,
@@ -118,41 +123,46 @@ class ParameterExtractor:
         Raises:
             RuntimeError: If forward pass fails with the provided dummy_input
         """
+        training_states = {submodule: submodule.training for submodule in module.modules()}
+        hooks = []
+
         try:
             module.eval()
             with torch.no_grad():
                 test_output = module(dummy_input)
             del test_output
+
+            execution_order = {}
+            order_counter = [0]
+
+            for name, submodule in module.named_modules():
+                if name == "":
+                    continue
+
+                def hook(module, input, output, module_name=name):
+                    if module_name not in execution_order:
+                        execution_order[module_name] = order_counter[0]
+                        order_counter[0] += 1
+
+                hooks.append(submodule.register_forward_hook(hook))
+
+            module.eval()
+            with torch.no_grad():
+                module(dummy_input)
+
         except Exception as e:
             raise RuntimeError(
                 f"Failed to run forward pass with provided dummy_input. "
                 f"Please ensure the input shape and type are compatible with the model. "
                 f"Error: {e}"
             ) from e
-
-        execution_order = {}
-        order_counter = [0]
-
-        hooks = []
-        for name, submodule in module.named_modules():
-            if name == "":
-                continue
-
-            def hook(module, input, output, module_name=name):
-                if module_name not in execution_order:
-                    execution_order[module_name] = order_counter[0]
-                    order_counter[0] += 1
-
-            hooks.append(submodule.register_forward_hook(hook))
-
-        module.eval()
-        with torch.no_grad():
-            module(dummy_input)
-
-        for h in hooks:
-            h.remove()
-
-        return execution_order
+        else:
+            return execution_order
+        finally:
+            for hook in hooks:
+                hook.remove()
+            for submodule, was_training in training_states.items():
+                submodule.train(was_training)
 
     def extract_parameter_groups(self, params: dict[str, ParameterInfo]) -> dict[str, ParameterGroup]:
         """Extract parameter groups from parameters.

@@ -118,6 +118,7 @@ class TransformationInfo:
     note: str
     source_shape: tuple[int, ...]
     target_shape: tuple[int, ...]
+    permutation: tuple[int, ...] | None = None
 
     def __post_init__(self) -> None:
         """Validate transformation type."""
@@ -245,12 +246,6 @@ class MappingResult:
     weights: dict[str, float] = field(default_factory=dict)
     output_validation: ValidationMetrics | None = None
     strategy: str = "greedy"
-    matched_params: list[ParameterMatchResult] = field(default_factory=list)
-    unmatched_params: list[ParameterMatchResult] = field(default_factory=list)
-    unmatched_targets: list[str] = field(default_factory=list)
-    coverage: float = 0.0
-    threshold: float = 0.0
-    weights: dict[str, float] = field(default_factory=dict)
 
     def get_mapping(self) -> dict[str, str]:
         """Get simple source -> target mapping dict (backward compatibility helper).
@@ -310,27 +305,37 @@ class MappingResult:
                 transformation=m.transformation,
                 source_module_path=m.source_module_path,
                 target_module_path=None,
+                confidence_score=m.confidence_score,
+                alternative_matches=m.alternative_matches,
+                transformation_code=m.transformation_code,
             )
             for m in below_threshold
         ]
 
         new_unmatched = self.unmatched_params + unmatched_below
+        match_by_source = {match.source_name: match for match in [*filtered_matched, *new_unmatched]}
         new_parameter_matches = {
-            **{m.source_name: m for m in filtered_matched},
-            **{m.source_name: m for m in new_unmatched},
+            source_name: match_by_source[source_name]
+            for source_name in self.parameter_matches
+            if source_name in match_by_source
         }
 
         new_coverage = len(filtered_matched) / len(self.parameter_matches) if self.parameter_matches else 0.0
+
+        below_threshold_targets = [m.target_name for m in below_threshold if m.target_name is not None]
+        unmatched_targets = list(dict.fromkeys([*self.unmatched_targets, *below_threshold_targets]))
 
         return MappingResult(
             parameter_matches=new_parameter_matches,
             group_matches=self.group_matches,
             matched_params=filtered_matched,
             unmatched_params=new_unmatched,
-            unmatched_targets=self.unmatched_targets,
+            unmatched_targets=unmatched_targets,
             coverage=new_coverage,
             threshold=min_score,
             weights=self.weights,
+            output_validation=self.output_validation,
+            strategy=self.strategy,
         )
 
     def get_low_confidence_matches(self, threshold: float = 0.7) -> list[ParameterMatchResult]:

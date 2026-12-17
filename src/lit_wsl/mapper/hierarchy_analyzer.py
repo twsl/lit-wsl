@@ -161,9 +161,6 @@ class HierarchyAnalyzer:
         Returns:
             True if modules are semantically equivalent, with boosted score for semantic matches
         """
-        if module1 == module2:
-            return True
-
         chunks1 = self.split_module_name_into_chunks(module1)
         chunks2 = self.split_module_name_into_chunks(module2)
         for group1, group2 in self.incompatible_pairs:
@@ -174,6 +171,9 @@ class HierarchyAnalyzer:
 
             if (has_group1_in_first and has_group2_in_second) or (has_group2_in_first and has_group1_in_second):
                 return False
+
+        if module1 == module2:
+            return True
 
         return True
 

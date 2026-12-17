@@ -61,32 +61,43 @@ class SimilarityScorer:
             Tuple of (score, transformation_info) where transformation_info is None
             if no transformation needed, or a TransformationInfo dataclass
         """
+        if source_info.dtype != target_info.dtype:
+            return 0.0, None
+
         if source_info.shape == target_info.shape:
             return 1.0, None
 
-        # Check if shapes are transposed (e.g., for different Conv implementations)
-        if len(source_info.shape) == len(target_info.shape) and sorted(source_info.shape) == sorted(target_info.shape):
-            # Find the permutation needed
-            # This is a simple case - for full implementation, would need more sophisticated matching
+        # Check whether target shape is a concrete dimension permutation.
+        if len(source_info.shape) == len(target_info.shape):
+            from itertools import permutations
+
+            permutation = next(
+                (
+                    dims
+                    for dims in permutations(range(len(source_info.shape)))
+                    if tuple(source_info.shape[d] for d in dims) == target_info.shape
+                ),
+                None,
+            )
+            if permutation is not None:
+                transform_info = TransformationInfo(
+                    type="transpose",
+                    note="Shapes are permutations of each other",
+                    source_shape=source_info.shape,
+                    target_shape=target_info.shape,
+                    permutation=permutation,
+                )
+                return 0.7, transform_info
+
+        # Reshape is valid only when source and target contain equal elements.
+        if self.shape_tolerance > 0 and source_info.numel == target_info.numel:
             transform_info = TransformationInfo(
-                type="transpose",
-                note="Shapes are permutations of each other",
+                type="reshape",
+                note="Shapes have the same number of elements",
                 source_shape=source_info.shape,
                 target_shape=target_info.shape,
             )
-            return 0.7, transform_info
-
-        # Check relative size similarity if tolerance is set
-        if self.shape_tolerance > 0:
-            size_ratio = min(source_info.numel, target_info.numel) / max(source_info.numel, target_info.numel)
-            if size_ratio >= (1.0 - self.shape_tolerance):
-                transform_info = TransformationInfo(
-                    type="reshape",
-                    note="Shapes have similar total elements",
-                    source_shape=source_info.shape,
-                    target_shape=target_info.shape,
-                )
-                return 0.5 * size_ratio, transform_info
+            return 0.5, transform_info
 
         return 0.0, None
 
@@ -250,6 +261,21 @@ class SimilarityScorer:
         if weights is None:
             weights = {"shape": 0.4, "name": 0.1, "hierarchy": 0.5}
 
+        if source_info.param_name != target_info.param_name or source_info.dtype != target_info.dtype:
+            return ScoreBreakdown(
+                shape_score=0.0,
+                name_score=0.0,
+                hierarchy_score=0.0,
+                composite_score=0.0,
+                weights_used=weights,
+                token_score=0.0,
+                edit_score=0.0,
+                lcs_score=0.0,
+                depth_score=0.0,
+                path_score=0.0,
+                order_score=0.0,
+            )
+
         shape_score = self.compute_shape_score(source_info, target_info)
 
         # Handle shape mismatch based on buffer mode
@@ -277,7 +303,7 @@ class SimilarityScorer:
                         order_score=0.0,
                     )
             elif self.buffer_matching_mode == "exclude":
-                # If excluding buffers, skip buffer-to-buffer comparisons entirely
+                # If excluding buffers, skip buffer-to-buffer comparisons entirely.
                 source_is_buf = getattr(source_info, "is_buffer", False)
                 target_is_buf = getattr(target_info, "is_buffer", False)
                 if source_is_buf or target_is_buf:
@@ -294,6 +320,20 @@ class SimilarityScorer:
                         path_score=0.0,
                         order_score=0.0,
                     )
+                # Non-buffer shape mismatches are never matched, even if names/hierarchy agree.
+                return ScoreBreakdown(
+                    shape_score=0.0,
+                    name_score=0.0,
+                    hierarchy_score=0.0,
+                    composite_score=0.0,
+                    weights_used=weights,
+                    token_score=0.0,
+                    edit_score=0.0,
+                    lcs_score=0.0,
+                    depth_score=0.0,
+                    path_score=0.0,
+                    order_score=0.0,
+                )
             else:  # strict mode
                 # Strict mode: hard fail on any shape mismatch
                 return ScoreBreakdown(

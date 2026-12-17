@@ -57,6 +57,8 @@ class ParameterGroup:
             other_param = other.params[param_type]
             if self_param.shape != other_param.shape:
                 return False
+            if self_param.dtype != other_param.dtype:
+                return False
 
         return True
 
@@ -86,6 +88,8 @@ class ParameterGroup:
             self_param = self.params[param_type]
             other_param = other.params[param_type]
             if self_param.shape != other_param.shape:
+                return False
+            if self_param.dtype != other_param.dtype:
                 return False
 
         return True
@@ -126,6 +130,8 @@ class ParameterGroup:
 
             for param_type in common:
                 if self.params[param_type].shape != other.params[param_type].shape:
+                    return False
+                if self.params[param_type].dtype != other.params[param_type].dtype:
                     return False
 
             return True

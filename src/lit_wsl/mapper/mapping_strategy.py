@@ -82,15 +82,18 @@ class MappingStrategy:
         Args:
             threshold: Minimum score threshold
             weights: Custom weights for scoring
-            strategy: Matching strategy - "greedy" (fast, local optimal) or "optimal" (Hungarian algorithm, global optimal)
+            strategy: Matching strategy - "greedy" (fast, local optimum) or
+            "optimal" (Hungarian algorithm, global optimum)
 
         Returns:
             List of GroupMatchResult objects for all source groups (matched and unmatched)
         """
+        if strategy not in ("greedy", "optimal"):
+            raise ValueError(f"Unknown matching strategy: {strategy}")
+
         if strategy == "optimal":
             return self._suggest_group_mapping_optimal(threshold, weights)
-        else:
-            return self._suggest_group_mapping_greedy(threshold, weights)
+        return self._suggest_group_mapping_greedy(threshold, weights)
 
     def _suggest_group_mapping_greedy(
         self,
@@ -128,6 +131,9 @@ class MappingStrategy:
                 if target_path in used_targets:
                     continue
 
+                if not self.hierarchy_analyzer.are_modules_semantically_equivalent(source_path, target_path):
+                    continue
+
                 if not source_group.is_compatible_with_mode(target_group, self.buffer_matching_mode):
                     continue
 
@@ -158,10 +164,10 @@ class MappingStrategy:
                     source_group, target_group, weights, group_mapping, self.hierarchy_analyzer
                 )
 
-                if base_score < threshold:
-                    continue
-
                 combined_score = 0.6 * structure_score + 0.4 * base_score
+
+                if combined_score < threshold:
+                    continue
                 context_score = self.hierarchy_analyzer.compute_hierarchy_context_score(
                     source_path, target_path, group_mapping
                 )
@@ -298,6 +304,9 @@ class MappingStrategy:
             for target_idx, target_path in enumerate(target_paths):
                 target_group = self.target_groups[target_path]
 
+                if not self.hierarchy_analyzer.are_modules_semantically_equivalent(source_path, target_path):
+                    continue
+
                 # Check compatibility
                 if not source_group.is_compatible_with_mode(target_group, self.buffer_matching_mode):
                     continue
@@ -325,6 +334,10 @@ class MappingStrategy:
                 )
 
                 combined_score = 0.6 * structure_score + 0.4 * base_score
+
+                # Filter below-threshold pairs before Hungarian assignment.
+                if combined_score < threshold:
+                    continue
 
                 # Store cost (similarity to cost conversion)
                 cost_matrix[source_idx, target_idx] = 1.0 - combined_score
@@ -466,20 +479,45 @@ class MappingStrategy:
 
                 target_info = self.target_params[target_name]
 
+                if not self.hierarchy_analyzer.are_modules_semantically_equivalent(
+                    source_info.module_path, target_info.module_path
+                ):
+                    continue
+
+                if source_info.param_name != target_info.param_name:
+                    continue
+                if source_info.dtype != target_info.dtype:
+                    continue
+
                 # Compute individual parameter score (no hard hierarchical rejection)
                 score_breakdown = self.scorer.compute_composite_score(
                     source_info, target_info, weights, None, self.hierarchy_analyzer
                 )
 
-                if score_breakdown.composite_score >= threshold:
-                    # Get transformation info
+                if score_breakdown.shape_score > 0.0 and score_breakdown.composite_score >= threshold:
+                    # Prefer targets whose numeric stage/block index matches the source.
                     _, transform_info = self.scorer.compute_shape_score_with_transform(source_info, target_info)
-                    candidates.append((target_name, score_breakdown, transform_info))
+                    source_indices = self.hierarchy_analyzer.extract_numeric_indices(source_info.module_path)
+                    target_indices = self.hierarchy_analyzer.extract_numeric_indices(target_info.module_path)
+                    source_nums = [index for index in source_indices if index is not None]
+                    target_nums = [index for index in target_indices if index is not None]
+                    numeric_bonus = 0.0
+                    if source_nums and target_nums:
+                        source_index_set = set(source_nums)
+                        target_index_set = set(target_nums)
+                        if source_index_set.issubset(target_index_set):
+                            numeric_bonus = 0.1
+                        elif source_nums[-1] != target_nums[-1]:
+                            numeric_bonus = -0.05
+                    candidates.append((target_name, score_breakdown, transform_info, numeric_bonus))
 
             # Select best match
             if candidates:
-                candidates.sort(key=lambda x: x[1].composite_score, reverse=True)
-                best_target, best_score_breakdown, transform_info = candidates[0]
+                candidates.sort(
+                    key=lambda x: x[1].composite_score + x[3],
+                    reverse=True,
+                )
+                best_target, best_score_breakdown, transform_info, _ = candidates[0]
 
                 result = ParameterMatchResult(
                     source_name=source_name,
@@ -557,6 +595,15 @@ class MappingStrategy:
                 )
                 raise RuntimeError(msg)
 
+            source_dtype = self.source_params[source].dtype
+            target_dtype = self.target_params[target].dtype
+            if source_dtype != target_dtype:
+                msg = (
+                    f"INTERNAL ERROR: Parameter dtype mismatch in mapping. "
+                    f"Found: {source} ({source_dtype}) -> {target} ({target_dtype})"
+                )
+                raise RuntimeError(msg)
+
     def compute_transformations(self, mapping: dict[str, str]) -> dict[str, TransformationInfo]:
         """Compute transformation information for each mapped parameter.
 
@@ -611,7 +658,10 @@ class MappingStrategy:
 
             # Score all compatible targets
             for target_path, target_group in self.target_groups.items():
-                if not source_group.is_compatible_with(target_group):
+                if not self.hierarchy_analyzer.are_modules_semantically_equivalent(src_path, target_path):
+                    continue
+
+                if not source_group.is_compatible_with_mode(target_group, self.buffer_matching_mode):
                     continue
 
                 # Verify param names match

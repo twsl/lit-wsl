@@ -20,7 +20,7 @@ from lit_wsl.mapper.result_types import (
     ValidationMetrics,
 )
 from lit_wsl.mapper.similarity_scorer import SimilarityScorer
-from lit_wsl.models.checkpoint import extract_state_dict
+from lit_wsl.models.checkpoint import extract_state_dict, load_checkpoint_as_dict
 from lit_wsl.utils.logger import get_logger
 
 
@@ -48,18 +48,20 @@ class WeightMapper:
         >>> source_model = OldModel()
         >>> target_model = NewModel()
         >>> mapper = WeightMapper(source_model, target_model)
-        >>> mapping, unmatched = mapper.suggest_mapping()  # Returns all matches
+        >>> result = mapper.suggest_mapping()  # Returns a MappingResult
+        >>> mapping = result.get_mapping()
         >>>
         >>> # With confidence scores
-        >>> mapping_with_scores, unmatched = mapper.suggest_mapping(return_scores=True)
+        >>> mapping_with_scores = result.get_mapping_with_scores()
         >>> for src, (tgt, score) in mapping_with_scores.items():
         ...     print(f"{src} -> {tgt} (confidence: {score:.3f})")
         >>> # Check unmatched sources
-        >>> for src in unmatched:
+        >>> for src in result.get_unmatched().values():
         ...     print(f"Unmatched: {src}")
         >>>
         >>> # With threshold filtering
-        >>> mapping, unmatched = mapper.suggest_mapping(threshold=0.6)
+        >>> result = mapper.suggest_mapping(threshold=0.6)
+        >>> mapping = result.get_mapping()
         >>>
         >>> # From checkpoint (most common case) - automatically extracts model state
         >>> from lit_wsl.models.checkpoint import load_checkpoint_as_dict
@@ -68,7 +70,8 @@ class WeightMapper:
         >>> mapper = WeightMapper.from_state_dict(source_state_dict=checkpoint, target_module=target_model)
         >>>
         >>> # Analyze and apply mapping
-        >>> mapping, unmatched = mapper.suggest_mapping(threshold=0.6)
+        >>> result = mapper.suggest_mapping(threshold=0.6)
+        >>> mapping = result.get_mapping()
         >>> mapper.print_analysis()
         >>> renamer = WeightRenamer("old_weights.pth")
         >>> renamer.rename_keys(mapping)
@@ -124,15 +127,21 @@ class WeightMapper:
         self.extractor = ParameterExtractor()
         self.scorer = SimilarityScorer(shape_tolerance=shape_tolerance, buffer_matching_mode=buffer_matching_mode)
         self.hierarchy_analyzer = HierarchyAnalyzer(incompatible_pairs=incompatible_pairs)
+        buffer_names: set[str] = set()
+        if source_module is not None:
+            buffer_names.update(name for name, _ in source_module.named_buffers())
+        if target_module is not None:
+            buffer_names.update(name for name, _ in target_module.named_buffers())
+
         if source_params is not None:
-            self.source_params = self._prepare_params(source_params)
+            self.source_params = self._prepare_params(source_params, buffer_names)
         elif source_module is not None:
             self.source_params = self.extractor.extract_from_module(source_module, dummy_input=dummy_input)
         else:
             raise ValueError("Either source_module or source_params must be provided")
 
         if target_params is not None:
-            self.target_params = self._prepare_params(target_params)
+            self.target_params = self._prepare_params(target_params, buffer_names)
         elif target_module is not None:
             self.target_params = self.extractor.extract_from_module(target_module, dummy_input=dummy_input)
         else:
@@ -159,12 +168,17 @@ class WeightMapper:
 
         self._result: MappingResult | None = None
 
-    def _prepare_params(self, params: dict[str, ParameterInfo] | dict[str, Any]) -> dict[str, ParameterInfo]:
+    def _prepare_params(
+        self,
+        params: dict[str, ParameterInfo] | dict[str, Any],
+        buffer_names: set[str] | None = None,
+    ) -> dict[str, ParameterInfo]:
         """Prepare parameters by extracting from checkpoint/state dict if needed.
 
         Args:
             params: Either pre-extracted dict[str, ParameterInfo], a state dict,
                    or a checkpoint dict with keys like 'model', 'state_dict', etc.
+            buffer_names: Optional module buffer names used to classify raw state dict entries.
 
         Returns:
             dict[str, ParameterInfo]: Extracted parameter information
@@ -177,7 +191,10 @@ class WeightMapper:
         except ValueError:
             actual_state_dict = params
 
-        state_dict = self.extractor.extract_from_state_dict(cast(dict[str, torch.Tensor], actual_state_dict))
+        state_dict = self.extractor.extract_from_state_dict(
+            cast(dict[str, torch.Tensor], actual_state_dict),
+            buffer_names=buffer_names,
+        )
         return state_dict
 
     @classmethod
@@ -188,6 +205,7 @@ class WeightMapper:
         shape_tolerance: float = 0.0,
         dummy_input: torch.Tensor | None = None,
         incompatible_pairs: list[tuple[set[str], set[str]]] | None = None,
+        buffer_matching_mode: Literal["strict", "lenient", "exclude"] = "exclude",
     ) -> Self:
         """Create a WeightMapper from a source state dictionary and target module.
 
@@ -203,6 +221,7 @@ class WeightMapper:
                         Provides ~2% average score improvement when included.
             incompatible_pairs: List of incompatible component pairs for semantic matching.
                         See __init__ for details.
+            buffer_matching_mode: How source buffers are handled during matching.
 
         Returns:
             WeightMapper instance
@@ -217,7 +236,8 @@ class WeightMapper:
             >>> # Create mapper - automatically extracts model state dict
             >>> new_model = NewModel()
             >>> mapper = WeightMapper.from_state_dict(old_weights, new_model)
-            >>> mapping_with_scores, unmatched = mapper.suggest_mapping(return_scores=True)
+            >>> result = mapper.suggest_mapping()
+            >>> mapping_with_scores = result.get_mapping_with_scores()
             >>>
             >>> # Filter by confidence threshold
             >>> high_confidence = {src: tgt for src, (tgt, score) in mapping_with_scores.items() if score > 0.7}
@@ -231,6 +251,28 @@ class WeightMapper:
             target_params=None,
             dummy_input=dummy_input,
             incompatible_pairs=incompatible_pairs,
+            buffer_matching_mode=buffer_matching_mode,
+        )
+
+    @classmethod
+    def from_checkpoint(
+        cls,
+        checkpoint_path: str | Path,
+        target_module: nn.Module,
+        shape_tolerance: float = 0.0,
+        dummy_input: torch.Tensor | None = None,
+        incompatible_pairs: list[tuple[set[str], set[str]]] | None = None,
+        buffer_matching_mode: Literal["strict", "lenient", "exclude"] = "exclude",
+    ) -> Self:
+        """Create a WeightMapper by loading a checkpoint file."""
+        checkpoint = load_checkpoint_as_dict(checkpoint_path)
+        return cls.from_state_dict(
+            source_state_dict=checkpoint,
+            target_module=target_module,
+            shape_tolerance=shape_tolerance,
+            dummy_input=dummy_input,
+            incompatible_pairs=incompatible_pairs,
+            buffer_matching_mode=buffer_matching_mode,
         )
 
     def _infer_input_shape_from_weights(self, module: nn.Module) -> torch.Tensor | None:
@@ -331,50 +373,98 @@ class WeightMapper:
             self.logger.warning(f"Failed to infer input shape: {e}")
             return None
 
+    @staticmethod
+    def _get_model_device(module: nn.Module) -> torch.device:
+        """Get the device of a module parameter or buffer."""
+        for parameter in module.parameters():
+            return parameter.device
+        for buffer in module.buffers():
+            return buffer.device
+        return torch.device("cpu")
+
+    @staticmethod
+    def _extract_output_tensor(output: Any) -> torch.Tensor:
+        """Extract a tensor from common model output containers."""
+        if isinstance(output, torch.Tensor):
+            return output
+
+        if isinstance(output, dict):
+            preferred_keys = ("logits", "output", "prediction", "predictions", "y")
+            for key in preferred_keys:
+                if key in output:
+                    return WeightMapper._extract_output_tensor(output[key])
+            for value in output.values():
+                try:
+                    return WeightMapper._extract_output_tensor(value)
+                except TypeError:
+                    continue
+
+        if isinstance(output, (tuple, list)):
+            for value in output:
+                try:
+                    return WeightMapper._extract_output_tensor(value)
+                except TypeError:
+                    continue
+
+        raise TypeError("Model output does not contain a supported tensor")
+
     def _validate_outputs(
         self,
         source_module: nn.Module,
         target_module: nn.Module,
         dummy_input: torch.Tensor,
         mapping: dict[str, str],
+        transformations: dict[str, TransformationInfo] | None = None,
     ) -> ValidationMetrics:
-        """Validate that mapped weights produce similar outputs.
+        """Validate mapped weights by comparing source and transformed target outputs."""
+        import copy
 
-        Args:
-            source_module: Source model
-            target_module: Target model
-            dummy_input: Input tensor for forward pass
-            mapping: Suggested parameter mapping
+        source_training_states = {submodule: submodule.training for submodule in source_module.modules()}
+        target_training_states = {submodule: submodule.training for submodule in target_module.modules()}
 
-        Returns:
-            ValidationMetrics with comparison results
-        """
         try:
             source_module.eval()
             target_module.eval()
 
-            with torch.no_grad():
-                source_output = source_module(dummy_input)
-
-            import copy
-
+            source_device = self._get_model_device(source_module)
             target_copy = copy.deepcopy(target_module)
+
+            with torch.no_grad():
+                source_output = self._extract_output_tensor(source_module(dummy_input.to(source_device)))
+
+            target_copy.eval()
             source_state = source_module.state_dict()
             target_state = target_copy.state_dict()
 
             for source_name, target_name in mapping.items():
-                if source_name in source_state and target_name in target_state:
-                    target_state[target_name] = source_state[source_name]
+                if source_name not in source_state or target_name not in target_state:
+                    continue
+
+                source_tensor = source_state[source_name]
+                transformation = transformations.get(source_name) if transformations else None
+
+                target_tensor = target_state[target_name]
+                if transformation is None:
+                    target_state[target_name] = source_tensor.to(target_tensor.device).clone()
+                elif transformation.type == "reshape":
+                    target_state[target_name] = source_tensor.reshape(transformation.target_shape).to(
+                        target_tensor.device
+                    )
+                elif transformation.type == "transpose":
+                    if transformation.permutation is not None:
+                        target_state[target_name] = source_tensor.permute(*transformation.permutation).to(
+                            target_tensor.device
+                        )
+                    elif len(source_tensor.shape) == 2:
+                        target_state[target_name] = source_tensor.transpose(0, 1).to(target_tensor.device)
+                    else:
+                        target_state[target_name] = source_tensor.to(target_tensor.device)
 
             target_copy.load_state_dict(target_state, strict=False)
 
+            target_device = self._get_model_device(target_copy)
             with torch.no_grad():
-                target_output = target_copy(dummy_input)
-
-            if isinstance(source_output, tuple):
-                source_output = source_output[0]
-            if isinstance(target_output, tuple):
-                target_output = target_output[0]
+                target_output = self._extract_output_tensor(target_copy(dummy_input.to(target_device)))
 
             source_flat = source_output.flatten()
             target_flat = target_output.flatten()
@@ -385,13 +475,11 @@ class WeightMapper:
             mse = float(torch.nn.functional.mse_loss(source_flat, target_flat).item())
             max_diff = float(torch.max(torch.abs(source_flat - target_flat)).item())
 
-            validation_passed = cosine_sim >= 0.95
-
             return ValidationMetrics(
                 output_cosine_sim=cosine_sim,
                 output_mse=mse,
                 output_max_diff=max_diff,
-                validation_passed=validation_passed,
+                validation_passed=cosine_sim >= 0.95,
                 error_message=None,
             )
 
@@ -404,6 +492,11 @@ class WeightMapper:
                 validation_passed=False,
                 error_message=str(e),
             )
+        finally:
+            for submodule, was_training in source_training_states.items():
+                submodule.train(was_training)
+            for submodule, was_training in target_training_states.items():
+                submodule.train(was_training)
 
     def _generate_transformation_code(
         self, source_info: ParameterInfo, target_info: ParameterInfo, transformation: TransformationInfo | None
@@ -425,6 +518,9 @@ class WeightMapper:
         target_shape = target_info.shape
 
         if transformation.type == "transpose":
+            if transformation.permutation is not None:
+                dimensions = ", ".join(str(dimension) for dimension in transformation.permutation)
+                return f"target_weight = source_weight.permute({dimensions})"
             if len(source_shape) == 2:
                 return "target_weight = source_weight.transpose(0, 1)"
             elif len(source_shape) == 4:
@@ -477,15 +573,19 @@ class WeightMapper:
             matched_target = param_result.target_name
 
             # Find all compatible targets and score them
+            already_matched_targets = {
+                result.target_name
+                for result in parameter_results
+                if result.matched and result.target_name is not None and result.target_name != matched_target
+            }
             scored_candidates = []
             for target_name, target_info in self.target_params.items():
-                # Skip if shapes don't match (required for compatibility)
-                if source_info.shape != target_info.shape:
-                    # Check for transposed shapes
-                    if len(source_info.shape) == 2 and source_info.shape[::-1] == target_info.shape:
-                        pass  # Allow transposed
-                    else:
-                        continue
+                if target_name in already_matched_targets:
+                    continue
+
+                shape_score, _ = self.scorer.compute_shape_score_with_transform(source_info, target_info)
+                if shape_score == 0.0:
+                    continue
 
                 # Skip if param types don't match
                 if source_info.param_name != target_info.param_name:
@@ -592,6 +692,9 @@ class WeightMapper:
             ...         f"name={match.score_breakdown.name_score:.2f}"
             ...     )
         """
+        if strategy not in ("greedy", "optimal"):
+            raise ValueError(f"Unknown matching strategy: {strategy}")
+
         # Set default threshold
         if threshold is None:
             threshold = 0.0
@@ -693,7 +796,14 @@ class WeightMapper:
             )
             parameter_results.extend(individual_results)
 
-        # Phase 3.5: Compute confidence scores and alternatives
+        # Phase 3.5: Validate and compute confidence scores and alternatives
+        mapping_strategy.validate_mapping(
+            {
+                result.source_name: result.target_name
+                for result in parameter_results
+                if result.matched and result.target_name
+            }
+        )
         parameter_results = self._compute_confidence_and_alternatives(parameter_results, weights)
 
         # Phase 4: Build MappingResult
@@ -722,8 +832,13 @@ class WeightMapper:
         if validate_outputs and self.source_module and self.target_module and dummy_input_for_validation is not None:
             self.logger.info("Validating mapped weights by comparing model outputs...")
             mapping_dict = {r.source_name: r.target_name for r in matched_params if r.target_name}
+            transformations = {r.source_name: r.transformation for r in matched_params if r.transformation is not None}
             validation_metrics = self._validate_outputs(
-                self.source_module, self.target_module, dummy_input_for_validation, mapping_dict
+                self.source_module,
+                self.target_module,
+                dummy_input_for_validation,
+                mapping_dict,
+                transformations,
             )
 
             if validation_metrics.validation_passed:

@@ -3,6 +3,16 @@ from pathlib import Path
 import torch
 from torch import nn
 
+from lit_wsl.mapper.hierarchy_analyzer import HierarchyAnalyzer
+from lit_wsl.mapper.mapping_strategy import MappingStrategy
+from lit_wsl.mapper.parameter_group import ParameterGroup
+from lit_wsl.mapper.result_types import (
+    MappingResult,
+    ParameterMatchResult,
+    ScoreBreakdown,
+    TransformationInfo,
+)
+from lit_wsl.mapper.similarity_scorer import SimilarityScorer
 from lit_wsl.mapper.weight_mapper import ParameterInfo, WeightMapper
 
 
@@ -594,3 +604,241 @@ def test_mapping_with_scores_preserves_order(simple_model: nn.Module, renamed_mo
         f"Expected: {expected_mapping_keys}\n"
         f"Got: {mapping_keys}"
     )
+
+
+def test_individual_mapping_rejects_mismatched_parameter_types() -> None:
+    """Test that weight and bias parameters never match each other."""
+
+    class SameShapeModule(nn.Module):
+        def __init__(self) -> None:
+            super().__init__()
+            self.weight = nn.Parameter(torch.ones(4))
+            self.bias = nn.Parameter(torch.ones(4))
+
+        def forward(self, dummy_input: torch.Tensor) -> torch.Tensor:
+            return dummy_input
+
+    source = SameShapeModule()
+    target = SameShapeModule()
+    mapper = WeightMapper(source, target)
+
+    mapping = mapper.suggest_mapping(threshold=0.0, validate_outputs=False).get_mapping()
+
+    assert mapping["weight"] == "weight"
+    assert mapping["bias"] == "bias"
+
+
+def test_composite_score_rejects_dtype_mismatch() -> None:
+    """Test that different dtypes cannot receive a positive match score."""
+    source = ParameterInfo("layer.weight", torch.ones(4, dtype=torch.float32))
+    target = ParameterInfo("layer.weight", torch.ones(4, dtype=torch.int32))
+
+    mapper = WeightMapper(
+        source_params={"layer.weight": source},
+        target_params={"layer.weight": target},
+    )
+
+    score = mapper.scorer.compute_composite_score(source, target)
+
+    assert score.composite_score == 0.0
+
+
+def test_dummy_input_tracking_restores_training_mode() -> None:
+    """Test that execution-order tracking preserves caller module state."""
+
+    class TrainingModel(nn.Module):
+        def __init__(self) -> None:
+            super().__init__()
+            self.linear = nn.Linear(4, 2)
+
+        def forward(self, dummy_input: torch.Tensor) -> torch.Tensor:
+            return self.linear(dummy_input)
+
+    source = TrainingModel()
+    target = TrainingModel()
+
+    assert source.training
+    assert target.training
+
+    WeightMapper(source, target, dummy_input=torch.randn(1, 4))
+
+    assert source.training
+    assert target.training
+
+
+def test_output_validation_applies_reshape_transformation() -> None:
+    """Test that validation reshapes source tensors for target state dicts."""
+
+    class ScalarWeightModel(nn.Module):
+        def __init__(self, shape: tuple[int, ...]) -> None:
+            super().__init__()
+            self.weight = nn.Parameter(torch.ones(shape))
+
+        def forward(self, dummy_input: torch.Tensor) -> torch.Tensor:
+            return self.weight.sum().reshape(1)
+
+    source = ScalarWeightModel((2, 2))
+    target = ScalarWeightModel((1, 4))
+    mapper = WeightMapper(source, target, shape_tolerance=1.0)
+    transformation = TransformationInfo(
+        type="reshape",
+        note="Shape has the same number of elements",
+        source_shape=(2, 2),
+        target_shape=(1, 4),
+    )
+
+    metrics = mapper._validate_outputs(
+        source,
+        target,
+        torch.ones(1),
+        {"weight": "weight"},
+        {"weight": transformation},
+    )
+
+    assert metrics.validation_passed
+    assert metrics.error_message is None
+
+
+def test_output_validation_applies_permutation_transformation() -> None:
+    """Test that validation applies concrete dimension permutations."""
+
+    class ScalarWeightModel(nn.Module):
+        def __init__(self, shape: tuple[int, ...]) -> None:
+            super().__init__()
+            self.weight = nn.Parameter(torch.ones(shape))
+
+        def forward(self, dummy_input: torch.Tensor) -> torch.Tensor:
+            return self.weight.sum().reshape(1)
+
+    source = ScalarWeightModel((2, 3))
+    target = ScalarWeightModel((3, 2))
+    mapper = WeightMapper(source, target)
+    transformation = TransformationInfo(
+        type="transpose",
+        note="Shapes are permutations of each other",
+        source_shape=(2, 3),
+        target_shape=(3, 2),
+        permutation=(1, 0),
+    )
+
+    metrics = mapper._validate_outputs(
+        source,
+        target,
+        torch.ones(1),
+        {"weight": "weight"},
+        {"weight": transformation},
+    )
+
+    assert metrics.validation_passed
+    assert metrics.error_message is None
+
+
+def test_shape_tolerance_rejects_different_element_counts() -> None:
+    """Test that tolerance never emits a reshape with different element counts."""
+
+    class VectorModel(nn.Module):
+        def __init__(self, size: int) -> None:
+            super().__init__()
+            self.weight = nn.Parameter(torch.ones(size))
+
+        def forward(self, dummy_input: torch.Tensor) -> torch.Tensor:
+            return dummy_input
+
+    mapper = WeightMapper(VectorModel(10), VectorModel(9), shape_tolerance=0.2)
+
+    result = mapper.suggest_mapping(threshold=0.0, validate_outputs=False)
+
+    assert result.get_mapping() == {}
+
+
+def test_greedy_strategy_applies_combined_score_threshold() -> None:
+    """Test that greedy candidates pass or fail on combined score, not base score."""
+    source_info = ParameterInfo("source.weight", torch.ones(4))
+    target_info = ParameterInfo("target.weight", torch.ones(4))
+    source_groups = {"source": ParameterGroup("source", {"weight": source_info})}
+    target_groups = {"target": ParameterGroup("target", {"weight": target_info})}
+    strategy = MappingStrategy(
+        source_params={"source.weight": source_info},
+        target_params={"target.weight": target_info},
+        source_groups=source_groups,
+        target_groups=target_groups,
+        scorer=SimilarityScorer(),
+        hierarchy_analyzer=HierarchyAnalyzer(),
+    )
+
+    results = strategy.suggest_group_mapping(threshold=0.52, strategy="greedy")
+
+    assert results[0].matched is False
+
+
+def test_raw_state_dict_filters_custom_named_buffers() -> None:
+    """Test that target module buffer names classify source raw state dict entries."""
+
+    class BufferModel(nn.Module):
+        def __init__(self) -> None:
+            super().__init__()
+            self.register_buffer("custom_buffer", torch.ones(3))
+
+        def forward(self, dummy_input: torch.Tensor) -> torch.Tensor:
+            return dummy_input
+
+    mapper = WeightMapper(
+        source_params={"custom_buffer": torch.ones(3)},
+        target_module=BufferModel(),
+    )
+
+    assert "custom_buffer" not in mapper.source_params
+    assert "custom_buffer" not in mapper.target_params
+
+
+def test_filter_by_score_preserves_source_parameter_order() -> None:
+    """Test that score filtering preserves original parameter match order."""
+    weights = {"shape": 0.4, "name": 0.1, "hierarchy": 0.5}
+    score_low = ScoreBreakdown(1.0, 1.0, 1.0, 0.4, weights)
+    score_high = ScoreBreakdown(1.0, 1.0, 1.0, 0.8, weights)
+
+    low_match = ParameterMatchResult(
+        source_name="b",
+        target_name="b",
+        score_breakdown=score_low,
+        final_score=0.4,
+        matched=True,
+        unmatch_reason=None,
+        match_type="individual",
+        transformation=None,
+        source_module_path="",
+        target_module_path="",
+    )
+    high_match = ParameterMatchResult(
+        source_name="a",
+        target_name="a",
+        score_breakdown=score_high,
+        final_score=0.8,
+        matched=True,
+        unmatch_reason=None,
+        match_type="individual",
+        transformation=None,
+        source_module_path="",
+        target_module_path="",
+    )
+    result = MappingResult(
+        parameter_matches={"b": low_match, "a": high_match},
+        group_matches={},
+        matched_params=[low_match, high_match],
+        unmatched_params=[],
+        unmatched_targets=[],
+    )
+
+    filtered = result.filter_by_score(0.5)
+
+    assert list(filtered.parameter_matches) == ["b", "a"]
+
+
+def test_from_checkpoint_factory(simple_model: nn.Module, renamed_model: nn.Module, tmp_path: Path) -> None:
+    """Test loading a checkpoint through the public factory."""
+    checkpoint_path = tmp_path / "weights.pth"
+    torch.save(simple_model.state_dict(), checkpoint_path)
+
+    mapper = WeightMapper.from_checkpoint(checkpoint_path, renamed_model)
+
+    assert len(mapper.source_params) == 12
