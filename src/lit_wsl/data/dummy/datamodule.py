@@ -5,6 +5,7 @@ from pathlib import Path
 from typing import Any, cast
 
 from lightning import LightningDataModule
+from lightning.pytorch.utilities import move_data_to_device
 import torch
 from torch.utils.data import DataLoader, Dataset
 from torch.utils.data.dataset import Subset
@@ -101,3 +102,6 @@ class DummyDataModule(LightningDataModule):
 
     def predict_dataloader(self) -> DataLoader:
         return self.get_dataloader(self._predict_ds)
+
+    def transfer_batch_to_device(self, batch: Any, device: torch.device, dataloader_idx: int = 0) -> Any:
+        return move_data_to_device(batch, device)
