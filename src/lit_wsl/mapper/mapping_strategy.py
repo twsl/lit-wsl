@@ -82,8 +82,7 @@ class MappingStrategy:
         Args:
             threshold: Minimum score threshold
             weights: Custom weights for scoring
-            strategy: Matching strategy - "greedy" (fast, local optimum) or
-            "optimal" (Hungarian algorithm, global optimum)
+            strategy: Matching algorithm: "greedy" for fast local matching or "optimal" for Hungarian global matching
 
         Returns:
             List of GroupMatchResult objects for all source groups (matched and unmatched)
