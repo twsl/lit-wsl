@@ -100,7 +100,7 @@ def load_checkpoint_as_dict(checkpoint_path: str | Path) -> dict[str, Any]:
     original_unpickler = pickle.Unpickler
 
     try:
-        pickle.Unpickler = DynamicUnpickler
+        pickle.Unpickler = DynamicUnpickler  # ty: ignore[invalid-assignment]
         loaded_object = torch.load(checkpoint_path, map_location="cpu", weights_only=False)  # nosec B614
     finally:
         pickle.Unpickler = original_unpickler
@@ -239,7 +239,7 @@ def extract_state_dict(checkpoint: dict | Any) -> dict[str, Tensor]:
         state_dict_method = checkpoint.state_dict
         if callable(state_dict_method):
             try:
-                return state_dict_method()
+                return state_dict_method()  # ty: ignore[invalid-explicit-return]
             except AttributeError:
                 # state_dict() failed, try manual extraction
                 result = extract_from_module(checkpoint)
