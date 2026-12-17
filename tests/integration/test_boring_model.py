@@ -5,23 +5,23 @@ from lightning.pytorch.utilities.types import STEP_OUTPUT
 import pytest
 import torch
 from torch import Tensor, nn
-from torch.optim.lr_scheduler import CosineAnnealingLR, StepLR
+from torch.optim.lr_scheduler import CosineAnnealingLR
 from torch.optim.sgd import SGD
 
-from lit_wsl.testing.lightning_tester import ModelTester
+from lit_wsl.testing.lightning_tester import ModelTester, ModelTesterMixin
 
 
 class BoringModel(LightningModule):
-    def __init__(self) -> None:
+    def __init__(self, in_features: int = 32, out_features: int = 2) -> None:
         super().__init__()
-        self.layer = nn.Linear(32, 2)
+        self.layer = nn.Linear(in_features, out_features)
 
     def forward(self, x: Tensor) -> Tensor:
         return self.layer(x)
 
     def loss(self, batch: Tensor, prediction: Tensor) -> Tensor:
-        # An arbitrary loss to have a loss that updates the model weights during `Trainer.fit` calls
-        return nn.functional.mse_loss(prediction, torch.ones_like(prediction))
+        # Arbitrary supervised loss to update model weights during fit calls
+        return nn.functional.mse_loss(prediction, batch)
 
     def training_step(self, batch: tuple[Tensor, Tensor], batch_idx: int) -> dict:
         feat, targets = batch
@@ -70,20 +70,11 @@ class BoringModel(LightningModule):
         return [optimizer], [lr_scheduler]
 
 
-class TestBoringModel(ModelTester[BoringModel, torch.Tensor]):
-    @property
-    def input_shape(self) -> tuple[int, ...]:
-        return (1, 32)
-
-    @property
-    def output_shape(self) -> tuple[int, ...]:
-        return (1, 2)
-
+class TestBoringModel(ModelTesterMixin[BoringModel, torch.Tensor]):
     @pytest.fixture()
-    def lightning_model(self, *args, **kwargs) -> BoringModel:  # pyright: ignore[reportIncompatibleMethodOverride]
-        return BoringModel()
-
-    @pytest.fixture()
-    def compile_options(self, request: pytest.FixtureRequest) -> dict[str, Any]:  # pyright: ignore[reportIncompatibleMethodOverride]
-        # return {"mode": "default", "dynamic": False}
-        return request.param
+    def model_tester(self) -> ModelTester[BoringModel, torch.Tensor]:
+        return ModelTester(
+            BoringModel,
+            input_shape=(1, 32),
+            output_shape=(1, 2),
+        )
