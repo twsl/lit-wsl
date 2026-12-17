@@ -4,7 +4,7 @@ import logging
 from pathlib import Path
 from typing import Any, cast
 
-from lightning import pytorch as pl
+from lightning import LightningDataModule
 import torch
 from torch.utils.data import DataLoader, Dataset
 from torch.utils.data.dataset import Subset
@@ -13,7 +13,7 @@ from torch.utils.data.sampler import Sampler
 from lit_wsl.training.stages import Stage
 
 
-class DummyDataModule(pl.LightningDataModule):
+class DummyDataModule(LightningDataModule):
     def __init__(
         self,
         get_dataset: Callable[[Stage], Dataset],
