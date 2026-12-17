@@ -60,9 +60,6 @@ class WeightsEnum(Enum):
 
     Each model building method receives an optional `weights` parameter with its associated pre-trained weights.
     It inherits from `Enum` and its values should be of type `Weights`.
-
-    Args:
-        value: The data class entry with the weight information.
     """
 
     @classmethod
