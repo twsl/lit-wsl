@@ -1,4 +1,5 @@
 from pathlib import Path
+from typing import Any, cast
 
 import pytest
 import torch
@@ -203,6 +204,87 @@ class TestWeightRenamer:
         # All other keys should be gone
         assert "layer2.weight" not in state_dict
 
+    @pytest.mark.parametrize(
+        ("key_mapping", "message"),
+        [
+            ({"layer1.weight": ""}, "non-empty strings"),
+            ({"layer1.weight": 123}, "non-empty strings"),
+        ],
+    )
+    def test_rename_keys_rejects_invalid_targets(
+        self,
+        checkpoint_path: Path,
+        key_mapping: dict[str, Any],
+        message: str,
+    ) -> None:
+        renamer = WeightRenamer(checkpoint_path)
+
+        with pytest.raises(ValueError, match=message):
+            renamer.rename_keys(key_mapping)
+
+        assert "layer1.weight" in renamer.list_keys()
+
+    def test_rename_keys_rejects_duplicate_targets(self, checkpoint_path: Path) -> None:
+        renamer = WeightRenamer(checkpoint_path)
+
+        with pytest.raises(ValueError, match="Multiple keys map"):
+            renamer.rename_keys(
+                {
+                    "layer1.weight": "common.weight",
+                    "layer1.bias": "common.weight",
+                }
+            )
+
+    def test_rename_keys_rejects_existing_target_collision(self, checkpoint_path: Path) -> None:
+        renamer = WeightRenamer(checkpoint_path)
+
+        with pytest.raises(ValueError, match="overwrite existing keys"):
+            renamer.rename_keys({"layer1.weight": "layer2.weight"})
+
+        assert "layer1.weight" in renamer.list_keys()
+
+    def test_rename_keys_rejects_missing_source_by_default(self, checkpoint_path: Path) -> None:
+        renamer = WeightRenamer(checkpoint_path)
+
+        with pytest.raises(KeyError, match="missing.weight"):
+            renamer.rename_keys({"missing.weight": "renamed.weight"})
+
+    def test_rename_keys_can_ignore_missing_source_when_non_strict(self, checkpoint_path: Path) -> None:
+        renamer = WeightRenamer(checkpoint_path)
+
+        renamer.rename_keys({"missing.weight": "renamed.weight"}, strict=False)
+
+        assert "missing.weight" not in renamer.list_keys()
+
+    def test_nested_model_state_dict_is_mutated_in_place(self, tmp_path: Path) -> None:
+        checkpoint_path = tmp_path / "nested_model.pth"
+        torch.save(
+            {
+                "model": {"state_dict": {"old.weight": torch.randn(2, 2)}},
+                "epoch": 7,
+                "metadata": {"stage": "train"},
+            },
+            checkpoint_path,
+        )
+
+        renamer = WeightRenamer(checkpoint_path)
+        renamer.rename_keys({"old.weight": "new.weight"})
+
+        weights = cast(dict[str, Any], renamer.weights)
+        model = cast(dict[str, Any], weights["model"])
+        assert model["state_dict"] == renamer.state_dict
+        assert "new.weight" in renamer.list_keys()
+        assert weights["epoch"] == 7
+        assert weights["metadata"] == {"stage": "train"}
+
+    def test_rename_with_prefix_rejects_existing_target_collision(self, checkpoint_path: Path) -> None:
+        renamer = WeightRenamer(checkpoint_path)
+
+        with pytest.raises(ValueError, match="overwrite existing keys"):
+            renamer.rename_with_prefix("layer1.", "layer2.")
+
+        assert "layer1.weight" in renamer.list_keys()
+
     def test_rename_with_prefix(self, checkpoint_path: Path) -> None:
         """Test renaming keys by replacing prefix."""
         renamer = WeightRenamer(checkpoint_path)
@@ -256,12 +338,76 @@ class TestWeightRenamer:
         restored_keys = set(renamer.list_keys())
         assert original_keys == restored_keys
 
+    def test_backup_restore_is_deep_and_preserves_metadata(self, tmp_path: Path) -> None:
+        checkpoint_path = tmp_path / "deep_backup.pth"
+        original_weight = torch.full((2,), 3.0)
+        torch.save(
+            {
+                "state_dict": {"weight": original_weight},
+                "metadata": {"tags": ["original"]},
+            },
+            checkpoint_path,
+        )
+
+        renamer = WeightRenamer(checkpoint_path)
+        renamer.rename_keys({"weight": "renamed.weight"})
+        weights = cast(dict[str, Any], renamer.weights)
+        metadata = cast(dict[str, Any], weights["metadata"])
+        tags = cast(list[str], metadata["tags"])
+        tags.append("mutated")
+
+        renamer.restore_backup()
+
+        restored_weights = cast(dict[str, Any], renamer.weights)
+        restored_metadata = cast(dict[str, Any], restored_weights["metadata"])
+        assert set(renamer.list_keys()) == {"weight"}
+        assert torch.equal(renamer.state_dict["weight"], original_weight)
+        assert restored_metadata == {"tags": ["original"]}
+
     def test_restore_without_backup(self, checkpoint_path: Path) -> None:
         """Test restore fails when no backup exists."""
         renamer = WeightRenamer(checkpoint_path)
 
         with pytest.raises(ValueError, match="No backup available"):
             renamer.restore_backup()
+
+    def test_direct_state_dict_save_round_trip(self, direct_state_dict_path: Path, tmp_path: Path) -> None:
+        renamer = WeightRenamer(direct_state_dict_path)
+        renamer.rename_keys({"layer1.weight": "backbone.weight"})
+
+        output_path = tmp_path / "direct_state_dict_renamed.pth"
+        renamer.save(output_path)
+
+        loaded = torch.load(output_path, map_location="cpu", weights_only=True)  # nosec B614
+        assert "backbone.weight" in loaded
+        assert "layer1.weight" not in loaded
+
+    def test_save_to_input_path_preserves_renamed_checkpoint(self, checkpoint_path: Path) -> None:
+        renamer = WeightRenamer(checkpoint_path)
+        renamer.rename_keys({"layer1.weight": "backbone.weight"})
+
+        renamer.save(checkpoint_path)
+
+        loaded = torch.load(checkpoint_path, map_location="cpu", weights_only=True)  # nosec B614
+        assert "backbone.weight" in loaded["state_dict"]
+        assert "layer1.weight" not in loaded["state_dict"]
+
+    def test_direct_model_rename_save_round_trip(self, direct_model_path: Path, tmp_path: Path) -> None:
+        renamer = WeightRenamer(direct_model_path, use_checkpoint_loader=True)
+
+        renamer.rename_keys(
+            {
+                "layer1.weight": "backbone.weight",
+                "layer1.bias": "backbone.bias",
+            }
+        )
+
+        output_path = tmp_path / "direct_model_renamed.pth"
+        renamer.save(output_path)
+
+        loaded = torch.load(output_path, map_location="cpu", weights_only=True)  # nosec B614
+        assert "backbone.weight" in loaded["state_dict"]
+        assert "layer1.weight" not in loaded["state_dict"]
 
     def test_save_renamed_weights(self, checkpoint_path: Path, tmp_path: Path, source_model: SimpleModel) -> None:
         """Test saving renamed weights to file."""
@@ -372,6 +518,37 @@ class TestWeightRenamer:
         assert torch.allclose(source_model.state_dict()["bn.weight"], target_model.state_dict()["norm.weight"])
         assert torch.allclose(source_model.state_dict()["bn.bias"], target_model.state_dict()["norm.bias"])
 
+    def test_save_preserves_checkpoint_metadata(self, tmp_path: Path) -> None:
+        checkpoint_path = tmp_path / "metadata.pth"
+        torch.save(
+            {
+                "state_dict": {"weight": torch.randn(2, 2)},
+                "epoch": 12,
+                "optimizer": {"learning_rate": 0.01},
+            },
+            checkpoint_path,
+        )
+
+        renamer = WeightRenamer(checkpoint_path)
+        renamer.rename_keys({"weight": "model.weight"})
+
+        output_path = tmp_path / "metadata_output.pth"
+        renamer.save(output_path)
+
+        loaded = torch.load(output_path, map_location="cpu", weights_only=True)  # nosec B614
+        assert loaded["epoch"] == 12
+        assert loaded["optimizer"] == {"learning_rate": 0.01}
+        assert "model.weight" in loaded["state_dict"]
+
+    def test_unsupported_checkpoint_format_is_rejected(self, tmp_path: Path) -> None:
+        checkpoint_path = tmp_path / "unsupported.pth"
+        torch.save({"epoch": 12}, checkpoint_path)
+
+        renamer = WeightRenamer(checkpoint_path)
+
+        with pytest.raises(TypeError, match="Unsupported weight file format"):
+            _ = renamer.state_dict
+
     def test_print_summary(self, checkpoint_path: Path, capsys) -> None:
         """Test print_summary output."""
         renamer = WeightRenamer(checkpoint_path)
@@ -442,6 +619,28 @@ class TestRenameCheckpointKeys:
         loaded = torch.load(output_path, map_location="cpu")  # nosec B614
         assert "layer.weight" in loaded
         assert "layer.bias" in loaded
+
+    def test_new_prefix_without_old_prefix_is_rejected(self, tmp_path: Path) -> None:
+        input_path = tmp_path / "input.pth"
+        torch.save({"weight": torch.randn(2, 2)}, input_path)
+
+        with pytest.raises(ValueError, match="new_prefix requires old_prefix"):
+            rename_checkpoint_keys(
+                input_path,
+                tmp_path / "output.pth",
+                new_prefix="model.",
+            )
+
+    def test_key_mapping_must_be_a_dictionary(self, tmp_path: Path) -> None:
+        input_path = tmp_path / "input.pth"
+        torch.save({"weight": torch.randn(2, 2)}, input_path)
+
+        with pytest.raises(TypeError, match="key_mapping must be a dictionary"):
+            rename_checkpoint_keys(
+                input_path,
+                tmp_path / "output.pth",
+                key_mapping=cast(Any, [("weight", "new.weight")]),
+            )
 
     def test_with_checkpoint_loader_enabled(self, tmp_path: Path) -> None:
         """Test with checkpoint loader enabled."""

@@ -1,9 +1,13 @@
+import copy
+import os
 from pathlib import Path
+import tempfile
 from typing import Any
 
 import torch
+from torch import nn
 
-from lit_wsl.models.checkpoint import load_checkpoint_as_dict
+from lit_wsl.models.checkpoint import extract_state_dict, load_checkpoint_as_dict
 
 
 class WeightRenamer:
@@ -14,13 +18,13 @@ class WeightRenamer:
     weights back to disk.
 
     Example:
-        >>> from yolo.utils.weight_renamer import WeightRenamer
+        >>> from lit_wsl.models.weight_renamer import WeightRenamer
         >>>
-        >>> # Load weights with robust checkpoint loader (default)
+        >>> # Load weights with weights-only torch.load (default)
         >>> renamer = WeightRenamer("model.pth")
         >>>
-        >>> # Or load with standard torch.load
-        >>> renamer = WeightRenamer("model.pth", use_checkpoint_loader=False)
+        >>> # Or enable robust loading for model objects and custom classes
+        >>> renamer = WeightRenamer("model.pth", use_checkpoint_loader=True)
         >>>
         >>> # List all keys
         >>> renamer.print_summary()
@@ -44,12 +48,12 @@ class WeightRenamer:
         >>> renamer.save("renamed_model.pth")
     """
 
-    def __init__(self, weight_path: str | Path, use_checkpoint_loader: bool = True) -> None:
+    def __init__(self, weight_path: str | Path, use_checkpoint_loader: bool = False) -> None:
         """Initialize the WeightRenamer with a weight file.
 
         Args:
             weight_path: Path to the PyTorch weight file (.pth, .pt, or .ckpt)
-            use_checkpoint_loader: Whether to use load_checkpoint_as_dict for robust loading
+            use_checkpoint_loader: Whether to enable robust loading for model objects and custom classes
         """
         self.weight_path = Path(weight_path)
         if not self.weight_path.exists():
@@ -58,8 +62,43 @@ class WeightRenamer:
         if use_checkpoint_loader:
             self.weights = load_checkpoint_as_dict(self.weight_path)
         else:
-            self.weights = torch.load(self.weight_path, map_location="cpu")  # nosec B614
+            loaded = torch.load(self.weight_path, map_location="cpu", weights_only=True)  # nosec B614
+            if isinstance(loaded, nn.Module):
+                self.weights = {
+                    "__class__": f"{loaded.__class__.__module__}.{loaded.__class__.__name__}",
+                    "state_dict": loaded.state_dict(),
+                }
+            else:
+                self.weights = loaded
         self._original_weights = None
+
+    def _find_state_dict_container(self) -> dict[str, Any]:
+        """Find the dictionary that owns the checkpoint parameters."""
+        if isinstance(self.weights, dict):
+            state_dict = self.weights.get("state_dict")
+            if isinstance(state_dict, dict):
+                return state_dict
+
+            if "model" in self.weights:
+                model = self.weights["model"]
+                if isinstance(model, dict):
+                    if isinstance(model.get("state_dict"), dict):
+                        return model["state_dict"]
+                    values = list(model.values())
+                    if values and all(hasattr(value, "shape") for value in values):
+                        return model
+
+            values = list(self.weights.values())
+            if values and all(hasattr(value, "shape") for value in values):
+                return self.weights
+
+        if isinstance(self.weights, nn.Module):
+            return self.weights.state_dict()
+
+        try:
+            return extract_state_dict(self.weights)
+        except ValueError as error:
+            raise TypeError("Unsupported weight file format.") from error
 
     @property
     def state_dict(self) -> dict[str, Any]:
@@ -68,16 +107,49 @@ class WeightRenamer:
         Returns:
             The state dictionary containing model parameters
         """
+        return self._find_state_dict_container()
+
+    def _replace_state_dict(self, new_state_dict: dict[str, Any]) -> None:
+        """Replace parameters while preserving checkpoint metadata."""
+        if isinstance(self.weights, nn.Module):
+            self.weights.load_state_dict(new_state_dict)
+            return
+
         if isinstance(self.weights, dict):
-            # Handle different checkpoint formats
-            if "state_dict" in self.weights:
-                return self.weights["state_dict"]
-            elif "model" in self.weights:
-                return self.weights["model"]
+            if isinstance(self.weights.get("state_dict"), dict):
+                self.weights["state_dict"] = new_state_dict
+                return
+
+            if "model" in self.weights:
+                model = self.weights["model"]
+                if isinstance(model, dict):
+                    if isinstance(model.get("state_dict"), dict):
+                        model["state_dict"] = new_state_dict
+                    else:
+                        values = list(model.values())
+                        if values and all(hasattr(value, "shape") for value in values):
+                            self.weights["model"] = new_state_dict
+                        else:
+                            model["state_dict"] = new_state_dict
+                else:
+                    self.weights["model"] = new_state_dict
+                return
+
+            values = list(self.weights.values())
+            if values and all(hasattr(value, "shape") for value in values):
+                self.weights.clear()
+                self.weights.update(new_state_dict)
+                return
+
+            extracted = extract_state_dict(self.weights)
+            if extracted is self.weights:
+                self.weights.clear()
+                self.weights.update(new_state_dict)
             else:
-                return self.weights
-        else:
-            raise TypeError("Unsupported weight file format.")
+                self.weights["state_dict"] = new_state_dict
+            return
+
+        raise TypeError("Unsupported weight file format.")
 
     def list_keys(self) -> list[str]:
         """List all keys in the state dict.
@@ -104,6 +176,8 @@ class WeightRenamer:
         key_mapping: dict[str, str],
         preserve_unmapped: bool = True,
         backup: bool = True,
+        *,
+        strict: bool = True,
     ) -> None:
         """Rename keys in the state dict according to a mapping.
 
@@ -111,31 +185,47 @@ class WeightRenamer:
             key_mapping: Dictionary mapping old key names to new key names
             preserve_unmapped: Whether to keep keys not in the mapping
             backup: Whether to backup the original weights before renaming
+            strict: Whether every mapped source key must exist in the checkpoint
         """
-        if backup and self._original_weights is None:
-            self._original_weights = self.weights.copy()
-
         state_dict = self.state_dict
-        new_state_dict = {}
 
+        if not isinstance(key_mapping, dict):
+            raise TypeError("key_mapping must be a dictionary")
+
+        missing_keys = [key for key in key_mapping if key not in state_dict]
+        if strict and missing_keys:
+            raise KeyError(f"Keys not found in checkpoint: {missing_keys}")
+
+        invalid_targets = [target for target in key_mapping.values() if not isinstance(target, str) or not target]
+        if invalid_targets:
+            raise ValueError("Renamed keys must be non-empty strings")
+
+        target_sources: dict[str, list[str]] = {}
+        for source, target in key_mapping.items():
+            if source not in state_dict:
+                continue
+            target_sources.setdefault(target, []).append(source)
+
+        duplicate_targets = {target: sources for target, sources in target_sources.items() if len(sources) > 1}
+        if duplicate_targets:
+            raise ValueError(f"Multiple keys map to the same target: {duplicate_targets}")
+
+        collisions = [target for target in target_sources if target in state_dict and target not in key_mapping]
+        if collisions:
+            raise ValueError(f"Renamed keys would overwrite existing keys: {collisions}")
+
+        if backup and self._original_weights is None:
+            self._original_weights = copy.deepcopy(self.weights)
+
+        new_state_dict = {}
         for old_key, value in state_dict.items():
             if old_key in key_mapping:
                 new_key = key_mapping[old_key]
                 new_state_dict[new_key] = value
-                print(f"Renamed: {old_key} -> {new_key}")
             elif preserve_unmapped:
                 new_state_dict[old_key] = value
 
-        # Update the weights with the new state dict
-        if isinstance(self.weights, dict):
-            if "state_dict" in self.weights:
-                self.weights["state_dict"] = new_state_dict
-            elif "model" in self.weights:
-                self.weights["model"] = new_state_dict
-            else:
-                self.weights = new_state_dict
-        else:
-            self.weights = new_state_dict
+        self._replace_state_dict(new_state_dict)
 
     def rename_with_prefix(
         self,
@@ -151,7 +241,7 @@ class WeightRenamer:
             backup: Whether to backup the original weights before renaming
         """
         if backup and self._original_weights is None:
-            self._original_weights = self.weights.copy()
+            self._original_weights = copy.deepcopy(self.weights)
 
         state_dict = self.state_dict
         key_mapping = {}
@@ -183,7 +273,7 @@ class WeightRenamer:
             backup: Whether to backup the original weights before renaming
         """
         if backup and self._original_weights is None:
-            self._original_weights = self.weights.copy()
+            self._original_weights = copy.deepcopy(self.weights)
 
         state_dict = self.state_dict
         key_mapping = {key: f"{prefix}{key}" for key in state_dict}
@@ -193,7 +283,7 @@ class WeightRenamer:
         """Restore the original weights from backup."""
         if self._original_weights is None:
             raise ValueError("No backup available. Enable backup when renaming.")
-        self.weights = self._original_weights.copy()
+        self.weights = copy.deepcopy(self._original_weights)
         print("Restored original weights from backup")
 
     def save(self, output_path: str | Path) -> None:
@@ -204,7 +294,22 @@ class WeightRenamer:
         """
         output_path = Path(output_path)
         output_path.parent.mkdir(parents=True, exist_ok=True)
-        torch.save(self.weights, output_path)
+
+        descriptor, temporary_name = tempfile.mkstemp(
+            prefix=f".{output_path.name}.",
+            suffix=".tmp",
+            dir=output_path.parent,
+        )
+        os.close(descriptor)
+        temporary_path = Path(temporary_name)
+
+        try:
+            torch.save(self.weights, temporary_path)
+            temporary_path.replace(output_path)
+        except Exception:
+            temporary_path.unlink(missing_ok=True)
+            raise
+
         print(f"Saved modified weights to: {output_path}")
 
     def print_summary(self) -> None:
@@ -227,7 +332,7 @@ def rename_checkpoint_keys(
     key_mapping: dict[str, str] | None = None,
     old_prefix: str | None = None,
     new_prefix: str | None = None,
-    use_checkpoint_loader: bool = True,
+    use_checkpoint_loader: bool = False,
 ) -> None:
     """Convenience function to rename keys in a checkpoint file.
 
@@ -237,8 +342,13 @@ def rename_checkpoint_keys(
         key_mapping: Dictionary mapping old key names to new key names
         old_prefix: Prefix to replace (used with new_prefix)
         new_prefix: New prefix to use (used with old_prefix)
-        use_checkpoint_loader: Whether to use load_checkpoint_as_dict for robust loading
+        use_checkpoint_loader: Whether to enable robust loading for model objects and custom classes
     """
+    if new_prefix is not None and old_prefix is None:
+        raise ValueError("new_prefix requires old_prefix")
+    if key_mapping is not None and not isinstance(key_mapping, dict):
+        raise TypeError("key_mapping must be a dictionary")
+
     renamer = WeightRenamer(input_path, use_checkpoint_loader=use_checkpoint_loader)
 
     if key_mapping:
