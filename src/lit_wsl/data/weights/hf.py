@@ -9,8 +9,7 @@ from lightning_utilities.core.imports import RequirementCache, requires
 import torch
 
 from lit_wsl.data.weights.base import Weights, WeightsEnum
-
-_HUGGINGFACE_HUB_AVAILABLE = RequirementCache("huggingface-hub")
+from lit_wsl.utils.dependencies import _HUGGINGFACE_HUB_AVAILABLE
 
 
 def _default_transform[T](value: T) -> T:
