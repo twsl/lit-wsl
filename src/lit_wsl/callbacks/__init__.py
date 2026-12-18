@@ -1,1 +1,3 @@
+from lit_wsl.callbacks.finetuning import LoRAFinetuning, LoRASettings
 from lit_wsl.callbacks.gpu_monitoring import NvidiaGPUStatsMonitor
+from lit_wsl.callbacks.quantization import QuantizationAwareTrainingCallback, QuantizationSettings
