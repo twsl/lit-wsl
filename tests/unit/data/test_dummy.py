@@ -2,7 +2,7 @@ import pytest
 import torch
 from torch.utils.data import DataLoader
 
-from lit_wsl.data.dummy import DummyDataset
+from lit_wsl.data.dummy import DummyDataModule, DummyDataset
 from lit_wsl.training.stages import Stage
 
 
@@ -148,3 +148,30 @@ class TestDummyDataset:
         sample = ds[0]
         assert isinstance(sample, tuple)
         assert len(sample) == 0
+
+
+class TestDummyDataModule:
+    """Test suite for DummyDataModule."""
+
+    def test_get_dataloader_uses_instance_and_override_collate_functions(self) -> None:
+        """Test configured and per-loader collate functions are honored."""
+
+        def instance_collate(batch: list[object]) -> object:
+            return batch
+
+        def override_collate(batch: list[object]) -> object:
+            return batch
+
+        data_module = DummyDataModule(
+            get_dataset=lambda stage: DummyDataset(stage, (10,), num_samples=1),
+            collate_fn=instance_collate,
+        )
+
+        configured_loader = data_module.get_dataloader(data_module.train_dataset)
+        override_loader = data_module.get_dataloader(
+            data_module.train_dataset,
+            collate_fn=override_collate,
+        )
+
+        assert configured_loader.collate_fn is instance_collate
+        assert override_loader.collate_fn is override_collate
