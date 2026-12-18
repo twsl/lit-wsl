@@ -20,7 +20,7 @@ from lit_wsl.mapper.result_types import (
     ValidationMetrics,
 )
 from lit_wsl.mapper.similarity_scorer import SimilarityScorer
-from lit_wsl.models.checkpoint import extract_state_dict, load_checkpoint_as_dict
+from lit_wsl.utils.checkpoint import extract_state_dict, load_checkpoint_as_dict
 from lit_wsl.utils.logger import get_logger
 
 

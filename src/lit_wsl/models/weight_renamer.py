@@ -7,7 +7,7 @@ from typing import Any
 import torch
 from torch import nn
 
-from lit_wsl.models.checkpoint import extract_state_dict, load_checkpoint_as_dict
+from lit_wsl.utils.checkpoint import extract_state_dict, load_checkpoint_as_dict
 
 
 class WeightRenamer:
