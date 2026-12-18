@@ -5,7 +5,7 @@ import pytest
 import torch
 from torch import nn
 
-from lit_wsl.models.checkpoint import DictProxy, DynamicUnpickler, extract_state_dict, load_checkpoint_as_dict
+from lit_wsl.utils.checkpoint import DictProxy, DynamicUnpickler, extract_state_dict, load_checkpoint_as_dict
 
 
 class CustomModel(nn.Module):
