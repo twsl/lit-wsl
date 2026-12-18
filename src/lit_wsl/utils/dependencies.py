@@ -1,0 +1,14 @@
+from lightning_utilities.core.imports import RequirementCache
+
+_TORCHAO = "torchao"
+_HUGGINFACE_HUB = "huggingface-hub"
+
+_MINIMUM_TORCHAO_VERSION = "0.18.0"
+_MINIMUM_HUGGINGFACE_HUB_VERSION = "2.8.0"
+
+_TORCHAO_DEPENDENCY = f"{_TORCHAO}>={_MINIMUM_TORCHAO_VERSION}"
+_HUGGINGFACE_HUB_DEPENDENCY = f"{_HUGGINFACE_HUB}>={_MINIMUM_HUGGINGFACE_HUB_VERSION}"
+
+
+_TORCHAO_AVAILABLE = RequirementCache(_TORCHAO_DEPENDENCY, module="torchao")
+_HUGGINGFACE_HUB_AVAILABLE = RequirementCache(_HUGGINGFACE_HUB_DEPENDENCY, module="huggingface_hub")
