@@ -1,5 +1,3 @@
 # Test
 
-Put your notebooks here
-
-- [intro_notebook.ipynb](intro_notebook.ipynb)
+- [Introductory notebook](intro_notebook.ipynb)
