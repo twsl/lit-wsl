@@ -60,6 +60,7 @@
                 ],
                 "python.pythonPath": "/usr/local/bin/python",
                 "python.envFile": "${workspaceFolder}/.env",
+                "python-envs.alwaysUseUv": true,
                 "python.defaultInterpreterPath": "/usr/local/bin/python",
                 "python.languageServer": "None",
                 "python.autoComplete.addBrackets": true,
