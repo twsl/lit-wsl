@@ -29,6 +29,10 @@ dependencies = [
 hf = [
     "huggingface-hub>=2.8.0"
 ]
+optimize = [
+    "torchao>=0.18.0",
+    "torchtitan>=0.4.0",
+]
 
 [project.urls]
 homepage = "https://twsl.github.io/lit-wsl/"
@@ -253,9 +257,6 @@ quote-style = "double"
 
 [tool.bandit.assert_used]
 skips = ['*_test.py', '*/test_*.py']
-
-[tool.ty.rules]
-invalid-mutable-override = "ignore"
 
 [tool.ty.src]
 exclude = ["notebooks/**"]
