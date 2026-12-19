@@ -33,6 +33,9 @@ optimize = [
     "torchao>=0.18.0",
     "torchtitan>=0.4.0",
 ]
+vision = [
+    "torchvision>=0.29.2"
+]
 
 [project.urls]
 homepage = "https://twsl.github.io/lit-wsl/"
