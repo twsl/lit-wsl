@@ -40,17 +40,11 @@ class ParameterInfo:
     @property
     def is_trainable(self) -> bool:
         """Check if this parameter is trainable (requires gradients)."""
-        is_buf = getattr(self, "is_buffer", False)
-        req_grad = getattr(self, "requires_grad", True)
-        return req_grad and not is_buf
+        return self.requires_grad and not self.is_buffer
 
     @property
     def is_statistical_buffer(self) -> bool:
         """Check if this is a statistical buffer (running stats, tracking counters)."""
-        if not hasattr(self, "is_buffer"):
-            param_name = self.param_name if hasattr(self, "param_name") else self.name.split(".")[-1]
-            return param_name in {"running_mean", "running_var", "num_batches_tracked"}
-
         statistical_names = {"running_mean", "running_var", "num_batches_tracked"}
         return self.is_buffer and self.param_name in statistical_names
 

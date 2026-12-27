@@ -245,15 +245,11 @@ class MappingResult:
     threshold: float = 0.0
     weights: dict[str, float] = field(default_factory=dict)
     output_validation: ValidationMetrics | None = None
-    strategy: str = "greedy"
+    strategy: str = "optimal"
 
-    def get_mapping(self) -> dict[str, str]:
-        """Get simple source -> target mapping dict (backward compatibility helper).
-
-        Returns:
-            Dictionary mapping source parameter names to target parameter names
-            (only includes successfully matched parameters), preserving source order
-        """
+    @property
+    def mapping(self) -> dict[str, str]:
+        """Return successfully matched source-to-target parameter names."""
         return {
             source_name: match.target_name
             for source_name, match in self.parameter_matches.items()
@@ -272,12 +268,9 @@ class MappingResult:
             if match.matched and match.target_name is not None
         }
 
-    def get_unmatched(self) -> dict[str, str]:
-        """Get unmatched sources as dict: source -> reason (backward compatibility helper).
-
-        Returns:
-            Dictionary mapping unmatched source names to unmatch reasons
-        """
+    @property
+    def unmatched(self) -> dict[str, str]:
+        """Return unmatched source names and their reasons."""
         return {m.source_name: m.unmatch_reason or "unknown" for m in self.unmatched_params}
 
     def filter_by_score(self, min_score: float) -> "MappingResult":
@@ -387,7 +380,7 @@ class MappingResult:
                 "    return transformed_state_dict",
                 "",
                 "# Usage:",
-                "# source_state = torch.load('source_weights.pth')",
+                "# source_state = torch.load('source_weights.pth', map_location='cpu', weights_only=True)",
                 "# transformed_state = transform_weights(source_state)",
                 "# target_model.load_state_dict(transformed_state, strict=False)",
             ]

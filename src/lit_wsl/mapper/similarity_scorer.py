@@ -304,9 +304,7 @@ class SimilarityScorer:
                     )
             elif self.buffer_matching_mode == "exclude":
                 # If excluding buffers, skip buffer-to-buffer comparisons entirely.
-                source_is_buf = getattr(source_info, "is_buffer", False)
-                target_is_buf = getattr(target_info, "is_buffer", False)
-                if source_is_buf or target_is_buf:
+                if source_info.is_buffer or target_info.is_buffer:
                     return ScoreBreakdown(
                         shape_score=0.0,
                         name_score=0.0,

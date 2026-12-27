@@ -233,7 +233,7 @@ class HierarchyAnalyzer:
                 prefix_groups[key].append((source_path, target_path, source_indices[-1], target_indices[-1]))
 
         # Check ordering consistency within each group
-        for group_key, mappings in prefix_groups.items():
+        for _group_key, mappings in prefix_groups.items():
             if len(mappings) < 2:
                 continue
 
@@ -244,15 +244,14 @@ class HierarchyAnalyzer:
             prev_target_idx = None
             ordering_violations = []
 
-            for source_path, target_path, source_idx, target_idx in sorted_mappings:
+            for source_path, _target_path, source_idx, target_idx in sorted_mappings:
                 if source_idx is None or target_idx is None:
                     continue
 
-                if prev_target_idx is not None:
-                    if target_idx < prev_target_idx:
-                        # Ordering violation!
-                        ordering_violations.append(source_path)
-                        penalties[source_path] = 0.3  # Strong penalty
+                if prev_target_idx is not None and target_idx < prev_target_idx:
+                    # Ordering violation!
+                    ordering_violations.append(source_path)
+                    penalties[source_path] = 0.3  # Strong penalty
 
                 prev_target_idx = target_idx
 

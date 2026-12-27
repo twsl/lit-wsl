@@ -40,8 +40,8 @@ class WeightMapper:
     5. Execution order similarity (when dummy_input is provided)
 
     Example:
-        >>> from lit_wsl.mapper.weight_mapper import WeightMapper
-        >>> from lit_wsl.models.weight_renamer import WeightRenamer
+        >>> from lit_wsl.data.weights import WeightRenamer
+        >>> from lit_wsl.mapper import WeightMapper
         >>> import torch
         >>>
         >>> # Basic usage - automatic threshold selection
@@ -49,29 +49,27 @@ class WeightMapper:
         >>> target_model = NewModel()
         >>> mapper = WeightMapper(source_model, target_model)
         >>> result = mapper.suggest_mapping()  # Returns a MappingResult
-        >>> mapping = result.get_mapping()
+        >>> mapping = result.mapping
         >>>
         >>> # With confidence scores
         >>> mapping_with_scores = result.get_mapping_with_scores()
         >>> for src, (tgt, score) in mapping_with_scores.items():
         ...     print(f"{src} -> {tgt} (confidence: {score:.3f})")
         >>> # Check unmatched sources
-        >>> for src in result.get_unmatched().values():
+        >>> for src in result.unmatched.values():
         ...     print(f"Unmatched: {src}")
         >>>
         >>> # With threshold filtering
         >>> result = mapper.suggest_mapping(threshold=0.6)
-        >>> mapping = result.get_mapping()
+        >>> mapping = result.mapping
         >>>
         >>> # From checkpoint (most common case) - automatically extracts model state
-        >>> from lit_wsl.models.checkpoint import load_checkpoint_as_dict
         >>> target_model = NewModel()
-        >>> checkpoint = load_checkpoint_as_dict("old_weights.pth")
-        >>> mapper = WeightMapper.from_state_dict(source_state_dict=checkpoint, target_module=target_model)
+        >>> mapper = WeightMapper.from_checkpoint("old_weights.pth", target_model)
         >>>
         >>> # Analyze and apply mapping
         >>> result = mapper.suggest_mapping(threshold=0.6)
-        >>> mapping = result.get_mapping()
+        >>> mapping = result.mapping
         >>> mapper.print_analysis()
         >>> renamer = WeightRenamer("old_weights.pth")
         >>> renamer.rename_keys(mapping)
@@ -231,7 +229,7 @@ class WeightMapper:
             >>> from lit_wsl.mapper.weight_mapper import WeightMapper
             >>>
             >>> # Load old weights (can contain 'model', 'optimizer', etc.)
-            >>> old_weights = torch.load("old_model.pth")
+            >>> old_weights = torch.load("old_model.pth", map_location="cpu", weights_only=True)
             >>>
             >>> # Create mapper - automatically extracts model state dict
             >>> new_model = NewModel()
@@ -264,7 +262,16 @@ class WeightMapper:
         incompatible_pairs: list[tuple[set[str], set[str]]] | None = None,
         buffer_matching_mode: Literal["strict", "lenient", "exclude"] = "exclude",
     ) -> Self:
-        """Create a WeightMapper by loading a checkpoint file."""
+        """Create a WeightMapper by loading a checkpoint file.
+
+        Args:
+            checkpoint_path: Checkpoint containing a supported tensor state dictionary.
+            target_module: Module receiving mapped weights.
+            shape_tolerance: Relative tolerance for shape matching.
+            dummy_input: Optional input used to infer execution order.
+            incompatible_pairs: Component pairs that must not be matched.
+            buffer_matching_mode: How source buffers participate in matching.
+        """
         checkpoint = load_checkpoint_as_dict(checkpoint_path)
         return cls.from_state_dict(
             source_state_dict=checkpoint,
@@ -649,7 +656,7 @@ class WeightMapper:
         threshold: float | None = None,
         weights: dict[str, float] | None = None,
         validate_outputs: bool = True,
-        strategy: Literal["greedy", "optimal"] = "greedy",
+        strategy: Literal["greedy", "optimal"] = "optimal",
     ) -> MappingResult:
         """Generate suggested parameter name mapping with full transparency.
 
@@ -667,8 +674,8 @@ class WeightMapper:
                             Requires both source and target modules. If dummy_input is not provided,
                             will attempt to infer input shape from source model weights.
             strategy: Matching strategy to use. Options:
-                     - 'greedy': Fast greedy selection (current default for backward compatibility)
-                     - 'optimal': Global optimization using Hungarian algorithm (recommended)
+                     - 'greedy': Fast greedy selection
+                     - 'optimal': Global optimization using Hungarian algorithm (default)
 
         Returns:
             MappingResult with complete information about all matches, scores,
@@ -678,7 +685,7 @@ class WeightMapper:
             >>> mapper = WeightMapper(source_model, target_model)
             >>> result = mapper.suggest_mapping(threshold=0.6)
             >>> # Access simple mapping
-            >>> mapping_dict = result.get_mapping()
+            >>> mapping_dict = result.mapping
             >>> # Check validation results
             >>> if result.output_validation:
             ...     print(f"Validation passed: {result.output_validation.validation_passed}")
@@ -872,20 +879,6 @@ class WeightMapper:
 
         return result
 
-    def get_unmatched(self) -> dict[str, list[str]]:
-        """Get parameters that couldn't be matched.
-
-        Returns:
-            Dictionary with 'source' and 'target' lists of unmatched parameter names
-        """
-        if self._result is None:
-            self._result = self.suggest_mapping()
-
-        return {
-            "source": [r.source_name for r in self._result.unmatched_params],
-            "target": self._result.unmatched_targets,
-        }
-
     def print_analysis(self, top_n: int = 10, show_unmatched: bool = True) -> None:
         """Print detailed analysis of the mapping.
 
@@ -959,16 +952,6 @@ class WeightMapper:
                     self.logger.info(f"  ... and {len(self._result.unmatched_targets) - 10} more")
 
         self.logger.info("=" * 80)
-
-    def get_mapping_dict(self) -> dict[str, str]:
-        """Get the current mapping dictionary.
-
-        Returns:
-            Dictionary mapping source parameter names to target parameter names
-        """
-        if self._result is None:
-            self._result = self.suggest_mapping()
-        return self._result.get_mapping()
 
     def export_mapping_report(self, output_path: str | Path) -> None:
         """Export detailed mapping report to a file.

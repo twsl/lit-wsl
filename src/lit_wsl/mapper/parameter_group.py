@@ -113,16 +113,8 @@ class ParameterGroup:
             return self.is_compatible_with_excluding_buffers(other)
         elif buffer_mode == "exclude":
             # Even stricter: exclude ALL buffers
-            self_trainable = {
-                ptype
-                for ptype, pinfo in self.params.items()
-                if not getattr(pinfo, "is_buffer", False)  # Handle backward compat
-            }
-            other_trainable = {
-                ptype
-                for ptype, pinfo in other.params.items()
-                if not getattr(pinfo, "is_buffer", False)  # Handle backward compat
-            }
+            self_trainable = {ptype for ptype, pinfo in self.params.items() if not pinfo.is_buffer}
+            other_trainable = {ptype for ptype, pinfo in other.params.items() if not pinfo.is_buffer}
 
             common = self_trainable & other_trainable
             if not common:
