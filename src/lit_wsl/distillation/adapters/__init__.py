@@ -1,0 +1,2 @@
+from lit_wsl.distillation.adapters.channel_projection_adapter import ChannelProjectionAdapter
+from lit_wsl.distillation.adapters.mean_feature_adapter import MeanFeatureAdapter
