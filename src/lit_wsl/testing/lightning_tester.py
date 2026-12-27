@@ -6,6 +6,7 @@ from typing import Any, Literal
 
 import lightning.pytorch as pl
 from lightning.pytorch.accelerators import Accelerator, AcceleratorRegistry
+from lightning.pytorch.strategies import Strategy
 from lightning.pytorch.utilities import move_data_to_device
 import pytest
 import torch
@@ -27,6 +28,7 @@ COMPILE_OPTIONS_PARAMS = [
 
 TrainerAccelerator = str | Literal["auto"] | Accelerator
 TrainerDevices = int | list[int] | str
+TrainerStrategy = str | Strategy
 
 
 @dataclass(frozen=True)
@@ -115,6 +117,7 @@ class ModelTester[LightningModuleType: pl.LightningModule, InputType: Tensor]:
         self._trainer: pl.Trainer | None = None
         self._trainer_accelerator: TrainerAccelerator = "auto"
         self._trainer_devices: TrainerDevices = "auto"
+        self._trainer_strategy: TrainerStrategy = "auto"
 
     def create_model(self) -> LightningModuleType:
         return self.model_factory()
@@ -165,11 +168,12 @@ class ModelTester[LightningModuleType: pl.LightningModule, InputType: Tensor]:
         lightning_model: LightningModuleType,
         accelerator: TrainerAccelerator = "auto",
         devices: TrainerDevices = "auto",
+        strategy: TrainerStrategy = "auto",
         *args: Any,
         **kwargs: Any,
     ) -> None:
         datamodule = self.get_datamodule()
-        trainer = self.get_trainer(accelerator=accelerator, devices=devices)
+        trainer = self.get_trainer(accelerator=accelerator, devices=devices, strategy=strategy)
 
         trainer.fit(lightning_model, datamodule=datamodule)
         trainer.test(lightning_model, datamodule=datamodule)
@@ -182,11 +186,18 @@ class ModelTester[LightningModuleType: pl.LightningModule, InputType: Tensor]:
         *,
         accelerator: TrainerAccelerator = "auto",
         devices: TrainerDevices = "auto",
+        strategy: TrainerStrategy = "auto",
     ) -> pl.Trainer:
-        if self._trainer is None or self._trainer_accelerator != accelerator or self._trainer_devices != devices:
+        if (
+            self._trainer is None
+            or self._trainer_accelerator != accelerator
+            or self._trainer_devices != devices
+            or self._trainer_strategy != strategy
+        ):
             self._trainer = pl.Trainer(
                 accelerator=accelerator,
                 devices=devices,
+                strategy=strategy,
                 default_root_dir=Path.cwd(),
                 limit_train_batches=1,
                 limit_val_batches=1,
@@ -200,6 +211,7 @@ class ModelTester[LightningModuleType: pl.LightningModule, InputType: Tensor]:
             )
             self._trainer_accelerator = accelerator
             self._trainer_devices = devices
+            self._trainer_strategy = strategy
         return self._trainer
 
     @property

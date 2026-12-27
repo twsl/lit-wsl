@@ -1,4 +1,5 @@
 from inspect import isabstract
+from pathlib import Path
 
 import lightning.pytorch as pl
 from lightning.pytorch.accelerators import AcceleratorRegistry
@@ -6,6 +7,7 @@ import pytest
 import torch
 from torch import nn
 
+from lit_wsl.testing import EmulatedDDPStrategy
 from lit_wsl.testing.lightning_tester import (
     ACCELERATOR_DEVICE_PARAMS,
     ACCELERATOR_PARAMS,
@@ -137,12 +139,37 @@ def test_get_input_sample_moves_data_to_requested_device() -> None:
     assert input_sample.device.type == "cpu"
 
 
+def test_save_load_round_trip_preserves_model_state(tmp_path: Path) -> None:
+    tester = ModelTester(DummyLightningModel)
+    model = tester.create_model()
+
+    tester.test_lightning_save_load(model, tmp_path)
+
+    serialized = tmp_path / DummyLightningModel.__name__
+    assert serialized.exists()
+
+
 def test_trainer_devices_default_to_auto() -> None:
     tester = ModelTester(DummyLightningModel)
 
     tester.get_trainer(accelerator="cpu")
 
     assert tester._trainer_devices == "auto"
+
+
+def test_get_trainer_uses_custom_strategy_and_invalidates_cache() -> None:
+    tester = ModelTester(DummyLightningModel)
+    first_strategy = EmulatedDDPStrategy(parallel_devices=[torch.device("cpu")] * 2)
+    second_strategy = EmulatedDDPStrategy(parallel_devices=[torch.device("cpu")] * 4)
+
+    first_trainer = tester.get_trainer(accelerator="cpu", devices=1, strategy=first_strategy)
+    same_trainer = tester.get_trainer(accelerator="cpu", devices=1, strategy=first_strategy)
+    second_trainer = tester.get_trainer(accelerator="cpu", devices=1, strategy=second_strategy)
+
+    assert first_trainer.strategy is first_strategy
+    assert same_trainer is first_trainer
+    assert second_trainer is not first_trainer
+    assert second_trainer.strategy is second_strategy
 
 
 def test_model_tester_mixin_requires_fixture_override() -> None:
