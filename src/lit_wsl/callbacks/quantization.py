@@ -4,22 +4,18 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 import re
-from typing import TYPE_CHECKING, Literal
+from typing import TYPE_CHECKING
 
 from lightning import Callback, LightningModule, Trainer
 from lightning_utilities.core.imports import RequirementCache, requires
 import torch
 
 from lit_wsl.utils.dependencies import _TORCHAO, _TORCHAO_AVAILABLE, _TORCHAO_DEPENDENCY
-from lit_wsl.utils.torchao import infer_torchao_quantization_scheme
 
 if TYPE_CHECKING or _TORCHAO_AVAILABLE:
     from torchao.core.config import AOBaseConfig
     from torchao.quantization.qat import QATConfig, QATStep
     from torchao.quantization.quant_api import quantize_
-
-
-QuantizationScheme = Literal["dynamic", "weight"]
 
 
 @dataclass
@@ -31,19 +27,12 @@ class QuantizationSettings:
         modules_to_not_convert: Exact, dotted-prefix, or re:-prefixed regex module selectors.
         apply_fuse_model: Call ``fuse_model()`` before QAT prepare when available.
         convert_on_fit_end: Convert QAT model to quantized modules at fit end.
-        scheme: Optional compatibility label for the quantization workflow. Inferred
-            from ``quant_type`` when omitted: dynamic or weight-only configs map to
-            ``dynamic`` or ``weight`` respectively.
-        backend: Deprecated compatibility metadata. TorchAO owns backend/kernel
-            selection and this value is not passed to torchao.
     """
 
     quant_type: AOBaseConfig
     modules_to_not_convert: tuple[str, ...] | list[str] = ()
     apply_fuse_model: bool = True
     convert_on_fit_end: bool = False
-    scheme: QuantizationScheme | None = None
-    backend: str = "fbgemm"
 
     def __post_init__(self) -> None:
         """Validate and normalize quantization settings."""
@@ -62,11 +51,6 @@ class QuantizationSettings:
                     except re.error as error:
                         raise ValueError(f"Invalid module regex selector {selector!r}: {error}") from error
 
-        if not isinstance(self.backend, str) or not self.backend:
-            raise ValueError("`backend` must be a non-empty string.")
-        if self.scheme not in (None, "dynamic", "weight"):
-            raise ValueError("Unsupported `scheme`. Supported values are 'dynamic', 'weight', or None.")
-
         if self.quant_type is None:
             raise ValueError("`quant_type` is required. Pass a concrete torchao AOBaseConfig instance.")
         if isinstance(self.quant_type, str):
@@ -78,15 +62,6 @@ class QuantizationSettings:
                 raise TypeError(
                     f"`quant_type` must be an torchao AOBaseConfig instance, got {type(self.quant_type).__name__}."
                 )
-
-        inferred_scheme = infer_torchao_quantization_scheme(self.quant_type)
-        if self.scheme is None:
-            self.scheme = inferred_scheme
-        elif inferred_scheme is not None and self.scheme != inferred_scheme:
-            raise ValueError(
-                f"`scheme={self.scheme!r}` conflicts with quant_type "
-                f"{type(self.quant_type).__name__}, which is {inferred_scheme!r}."
-            )
 
     def get_apply_tensor_subclass(self) -> AOBaseConfig:
         """Return the concrete torchao quantization config."""
@@ -107,7 +82,7 @@ class QuantizationAwareTrainingCallback(Callback):
 
     Supported QAT base configs differ between torchao releases. Use
     ``lit_wsl.utils.torchao.get_supported_torchao_qat_configs()`` to discover
-    configs supported by this package's compatibility policy, or
+    configs supported by this package's QAT policy, or
     ``lit_wsl.utils.torchao.get_available_torchao_quantization_configs()`` for
     every config exported by the installed torchao version.
 
@@ -152,8 +127,6 @@ class QuantizationAwareTrainingCallback(Callback):
 
         self.settings = settings
         self.quant_type = settings.quant_type
-        self.scheme = settings.scheme
-        self.backend = settings.backend
         self.modules_to_not_convert = settings.modules_to_not_convert
         self.apply_fuse_model = settings.apply_fuse_model
         self.convert_on_fit_end = settings.convert_on_fit_end
@@ -192,6 +165,10 @@ class QuantizationAwareTrainingCallback(Callback):
         fuse_model = getattr(model, "fuse_model", None)
         if self.apply_fuse_model and callable(fuse_model):
             fuse_model()
+
+        eligible_modules = [fqn for fqn, module in model.named_modules() if self._module_is_quantizable(module, fqn)]
+        if not eligible_modules:
+            raise ValueError("QuantizationAwareTrainingCallback requires at least one eligible torch.nn.Linear module")
 
         qat_prepare_config = QATConfig(base_config, step=QATStep.PREPARE)
         quantize_(model, qat_prepare_config, filter_fn=self._module_is_quantizable)
