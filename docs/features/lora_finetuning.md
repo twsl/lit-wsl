@@ -71,10 +71,42 @@ callback = LoRAFinetuning(
 
 Set `gradient_checkpointing=True` for models that expose `gradient_checkpointing_enable()`. Set `save_adapter_only=True` to persist adapter state and LoRA configuration instead of the full base model state.
 
+## Direct adapter use
+
+Construct adapters directly when a Lightning callback is not required:
+
+```python
+from torch import nn
+
+from lit_wsl.modules.lora import LoRA, LoRALinear, disable_lora, enable_lora
+
+base = nn.Linear(8, 4)
+adapter = LoRALinear(8, 4, rank=2)
+model = LoRA(base, adapter, alpha=4.0, rank=2, freeze_base=True)
+
+output = model(input_tensor)
+disable_lora(model)
+base_output = model(input_tensor)
+enable_lora(model)
+```
+
+`LoRA` freezes base parameters by default and returns the base output plus `alpha / rank` times the adapter output. `freeze_base=False` keeps base parameters trainable. The free functions recursively enable or disable wrappers in a nested module tree.
+
+Use `merge_lora()` to permanently fold adapter weights into the base architecture or `remove_lora()` to strip wrappers without applying their delta:
+
+```python
+merged_model = model.merge_lora(inplace=False)
+unadapted_model = model.remove_lora(inplace=False)
+```
+
+With `inplace=False`, the original wrapped model remains available. With `inplace=True`, the base module is modified and returned. Both operations restore each base parameter's original `requires_grad` state.
+
+Available adapters mirror supported callback targets: `LoRALinear`, `LoRAEmbedding`, `LoRAConv1d`, `LoRAConv2d`, `LoRAConvTranspose2d`, and `LoRAMultiheadAttention`.
+
 ## Checkpoint behavior
 
 The callback stores LoRA rank, alpha, dropout, target patterns, target types, freezing, gradient checkpointing, and adapter-only settings in callback checkpoint state. This allows the callback configuration to be restored on Lightning checkpoint resume.
 
 ## Source
 
-[LoRAFinetuning source](../../src/lit_wsl/callbacks/finetuning/lora.py)
+[LoRAFinetuning source](https://github.com/twsl/lit-wsl/blob/main/src/lit_wsl/callbacks/finetuning/lora.py)

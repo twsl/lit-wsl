@@ -536,34 +536,20 @@ class LoRAFinetuning(BackboneFinetuning):
     def load_state_dict(self, state_dict: dict[str, Any]) -> None:
         """Restore callback state from a checkpoint.
 
-        Adds missing backbone-finetuning keys for compatibility with legacy
-        LoRA-only callback state.
-
         Args:
             state_dict: Previously saved callback state.
         """
         self._lora_applied = False
-        self.settings.rank = state_dict.get("lora_rank", self.settings.rank)
-        self.settings.alpha = state_dict.get("lora_alpha", self.settings.alpha)
-        self.settings.dropout = state_dict.get("lora_dropout", self.settings.dropout)
-        self.settings.target_modules = state_dict.get("lora_target_modules", self.settings.target_modules)
-        if "lora_target_module_types" in state_dict:
-            self.settings.target_module_types = state_dict["lora_target_module_types"]
-        if "lora_include_attention" in state_dict:
-            self.settings.include_attention = state_dict["lora_include_attention"]
-        if "lora_freeze_base" in state_dict:
-            self.settings.freeze_base = state_dict["lora_freeze_base"]
-        if "lora_gradient_checkpointing" in state_dict:
-            self.settings.gradient_checkpointing = state_dict["lora_gradient_checkpointing"]
-        if "lora_save_adapter_only" in state_dict:
-            self.settings.save_adapter_only = state_dict["lora_save_adapter_only"]
+        self.settings.rank = state_dict["lora_rank"]
+        self.settings.alpha = state_dict["lora_alpha"]
+        self.settings.dropout = state_dict["lora_dropout"]
+        self.settings.target_modules = state_dict["lora_target_modules"]
+        self.settings.target_module_types = state_dict["lora_target_module_types"]
+        self.settings.include_attention = state_dict["lora_include_attention"]
+        self.settings.freeze_base = state_dict["lora_freeze_base"]
+        self.settings.gradient_checkpointing = state_dict["lora_gradient_checkpointing"]
+        self.settings.save_adapter_only = state_dict["lora_save_adapter_only"]
         self._target_types = tuple(
             _SUPPORTED_TYPES[t] for t in self.settings.target_module_types if t in _SUPPORTED_TYPES
         )
-        # Ensure parent keys exist for backward compatibility with
-        # checkpoints saved before the BackboneFinetuning refactor.
-        if "previous_backbone_lr" not in state_dict:
-            state_dict["previous_backbone_lr"] = None
-        if "internal_optimizer_metadata" not in state_dict:
-            state_dict["internal_optimizer_metadata"] = {}
         super().load_state_dict(state_dict)
