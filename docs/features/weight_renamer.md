@@ -43,28 +43,15 @@ state_dict = renamer.state_dict
 print(state_dict.keys())
 ```
 
-## Loading nested checkpoints and model objects
+## Loading nested checkpoints
 
-Use the checkpoint loader to normalize nested checkpoint wrappers:
-
-```python
-renamer = WeightRenamer(
-    "old_model.ckpt",
-    use_checkpoint_loader=True,
-)
-```
-
-Loading remains tensor-only and uses `torch.load(..., weights_only=True)`. A legacy checkpoint containing a full custom model object requires explicit trusted-file opt-in:
+`WeightRenamer` accepts direct state dictionaries and tensor-only checkpoints with `state_dict` or `model` wrappers:
 
 ```python
-renamer = WeightRenamer(
-    "old_model.ckpt",
-    use_checkpoint_loader=True,
-    allow_unsafe_pickle=True,
-)
+renamer = WeightRenamer("old_model.ckpt")
 ```
 
-Full pickle loading can execute arbitrary code. Use it only with a file whose source is trusted.
+Loading always uses `torch.load(..., weights_only=True)`.
 
 ## Workflow with WeightMapper
 
@@ -76,7 +63,7 @@ mapper = WeightMapper.from_checkpoint("old_model.pth", target_model)
 result = mapper.suggest_mapping(threshold=0.6)
 
 renamer = WeightRenamer("old_model.pth")
-renamer.rename_keys(result.get_mapping())
+renamer.rename_keys(result.mapping)
 renamer.save("adapted_model.pth")
 ```
 

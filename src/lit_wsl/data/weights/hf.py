@@ -148,7 +148,7 @@ class HuggingFaceWeightsEnum(WeightsEnum):
             filename=weights.filename,
             **download_kwargs,
         )
-        kwargs.setdefault("weights_only", True)
+        kwargs["weights_only"] = True
         return torch.load(downloaded_file, *args, **kwargs)
 
     @requires("huggingface-hub")

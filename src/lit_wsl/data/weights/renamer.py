@@ -5,7 +5,6 @@ import tempfile
 from typing import Any
 
 import torch
-from torch import nn
 
 from lit_wsl.utils.checkpoint import extract_state_dict, load_checkpoint_as_dict
 
@@ -20,14 +19,8 @@ class WeightRenamer:
     Example:
         >>> from lit_wsl.data.weights import WeightRenamer
         >>>
-        >>> # Load weights with weights-only torch.load (default)
+        >>> # Load a tensor-only checkpoint
         >>> renamer = WeightRenamer("model.pth")
-        >>>
-        >>> # Or normalize a checkpoint through the compatibility loader
-        >>> renamer = WeightRenamer("model.pth", use_checkpoint_loader=True)
-        >>>
-        >>> # Full pickle loading requires explicit trusted-file opt-in
-        >>> renamer = WeightRenamer("model.pth", allow_unsafe_pickle=True)
         >>>
         >>> # List all keys
         >>> renamer.print_summary()
@@ -51,38 +44,17 @@ class WeightRenamer:
         >>> renamer.save("renamed_model.pth")
     """
 
-    def __init__(
-        self,
-        weight_path: str | Path,
-        use_checkpoint_loader: bool = False,
-        *,
-        allow_unsafe_pickle: bool = False,
-    ) -> None:
-        """Initialize the WeightRenamer with a weight file.
+    def __init__(self, weight_path: str | Path) -> None:
+        """Initialize the WeightRenamer with a tensor-only weight file.
 
         Args:
             weight_path: Path to the PyTorch weight file (.pth, .pt, or .ckpt).
-            use_checkpoint_loader: Normalize supported checkpoint wrappers as dictionaries.
-            allow_unsafe_pickle: Permit full pickle loading for a trusted legacy checkpoint.
         """
         self.weight_path = Path(weight_path)
         if not self.weight_path.exists():
             raise FileNotFoundError(f"Weight file not found: {weight_path}")
 
-        if use_checkpoint_loader or allow_unsafe_pickle:
-            self.weights = load_checkpoint_as_dict(
-                self.weight_path,
-                allow_unsafe_pickle=allow_unsafe_pickle,
-            )
-        else:
-            loaded = torch.load(self.weight_path, map_location="cpu", weights_only=True)  # nosec B614
-            if isinstance(loaded, nn.Module):
-                self.weights = {
-                    "__class__": f"{loaded.__class__.__module__}.{loaded.__class__.__name__}",
-                    "state_dict": loaded.state_dict(),
-                }
-            else:
-                self.weights = loaded
+        self.weights = load_checkpoint_as_dict(self.weight_path)
         self._original_weights = None
 
     def _find_state_dict_container(self) -> dict[str, Any]:
@@ -105,9 +77,6 @@ class WeightRenamer:
             if values and all(hasattr(value, "shape") for value in values):
                 return self.weights
 
-        if isinstance(self.weights, nn.Module):
-            return self.weights.state_dict()
-
         try:
             return extract_state_dict(self.weights)
         except ValueError as error:
@@ -124,10 +93,6 @@ class WeightRenamer:
 
     def _replace_state_dict(self, new_state_dict: dict[str, Any]) -> None:
         """Replace parameters while preserving checkpoint metadata."""
-        if isinstance(self.weights, nn.Module):
-            self.weights.load_state_dict(new_state_dict)
-            return
-
         if isinstance(self.weights, dict):
             if isinstance(self.weights.get("state_dict"), dict):
                 self.weights["state_dict"] = new_state_dict
@@ -345,7 +310,6 @@ def rename_checkpoint_keys(
     key_mapping: dict[str, str] | None = None,
     old_prefix: str | None = None,
     new_prefix: str | None = None,
-    use_checkpoint_loader: bool = False,
 ) -> None:
     """Convenience function to rename keys in a checkpoint file.
 
@@ -355,14 +319,13 @@ def rename_checkpoint_keys(
         key_mapping: Dictionary mapping old key names to new key names
         old_prefix: Prefix to replace (used with new_prefix)
         new_prefix: New prefix to use (used with old_prefix)
-        use_checkpoint_loader: Whether to enable robust loading for model objects and custom classes
     """
     if new_prefix is not None and old_prefix is None:
         raise ValueError("new_prefix requires old_prefix")
     if key_mapping is not None and not isinstance(key_mapping, dict):
         raise TypeError("key_mapping must be a dictionary")
 
-    renamer = WeightRenamer(input_path, use_checkpoint_loader=use_checkpoint_loader)
+    renamer = WeightRenamer(input_path)
 
     if key_mapping:
         renamer.rename_keys(key_mapping)

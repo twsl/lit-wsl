@@ -18,7 +18,7 @@ target_model = TargetModel()
 mapper = WeightMapper.from_state_dict(source_state, target_model)
 result = mapper.suggest_mapping(threshold=0.6)
 
-mapping = result.get_mapping()
+mapping = result.mapping
 for source_name, (target_name, score) in result.get_mapping_with_scores().items():
     print(f"{source_name} -> {target_name} ({score:.3f})")
 
@@ -66,7 +66,7 @@ mapper = WeightMapper.from_checkpoint(
 )
 ```
 
-Checkpoint loading uses `weights_only=True` by default. For a trusted legacy file that contains custom Python model objects, pass `allow_unsafe_pickle=True`; full pickle loading can execute arbitrary code.
+Checkpoint loading uses `weights_only=True` and accepts tensor-only checkpoint data.
 
 Both `from_state_dict()` and `from_checkpoint()` accept the same matching options as `WeightMapper.__init__()`.
 
@@ -247,7 +247,7 @@ for source_name, (target_name, score) in result.get_mapping_with_scores().items(
     if score < 0.7:
         print(f"Low confidence: {source_name} -> {target_name} ({score:.3f})")
 
-for source_name, reason in result.get_unmatched().items():
+for source_name, reason in result.unmatched.items():
     print(f"Unmatched: {source_name} ({reason})")
 
 print("Unmatched targets:", result.unmatched_targets)
@@ -269,7 +269,7 @@ result = mapper.suggest_mapping(
     strategy="greedy",
 )
 
-mapping = result.get_mapping()
+mapping = result.mapping
 ```
 
 `suggest_mapping()` returns a `MappingResult`. Matching strategies are:
@@ -295,7 +295,7 @@ The weights determine the relative contribution of tensor shape, parameter name,
 ### Mapping and scores
 
 ```python
-mapping = result.get_mapping()
+mapping = result.mapping
 mapping_with_scores = result.get_mapping_with_scores()
 
 for source_name, (target_name, score) in mapping_with_scores.items():
@@ -309,7 +309,7 @@ print(f"Coverage: {result.coverage:.1%}")
 print(f"Strategy: {result.strategy}")
 print(f"Threshold: {result.threshold}")
 
-for source_name, reason in result.get_unmatched().items():
+for source_name, reason in result.unmatched.items():
     print(f"Unmatched {source_name}: {reason}")
 
 print("Unmatched targets:", result.unmatched_targets)
@@ -329,7 +329,7 @@ for match in result.get_low_confidence_matches(threshold=0.7):
 
 ```python
 high_confidence = result.filter_by_score(0.8)
-mapping = high_confidence.get_mapping()
+mapping = high_confidence.mapping
 ```
 
 ## Output validation
@@ -361,7 +361,7 @@ Validation requires source and target modules. It is skipped or reported as an e
 ```python
 from lit_wsl.data.weights import WeightRenamer
 
-mapping = result.get_mapping()
+mapping = result.mapping
 
 renamer = WeightRenamer("source.pth")
 renamer.rename_keys(mapping)
