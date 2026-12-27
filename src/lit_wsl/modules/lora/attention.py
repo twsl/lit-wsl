@@ -32,7 +32,6 @@ class LoRAMultiheadAttention(BaseLoRAModule[nn.MultiheadAttention]):
         embed_dim: Embedding dimension of the base MHA.
         num_heads: Number of attention heads.
         rank: Low-rank dimension for each projection.
-        dropout: Dropout probability (unused placeholder, kept for API).
         bias: Whether the output projection has a bias.
         kdim: Key dimension (defaults to ``embed_dim``).
         vdim: Value dimension (defaults to ``embed_dim``).
@@ -45,7 +44,6 @@ class LoRAMultiheadAttention(BaseLoRAModule[nn.MultiheadAttention]):
         embed_dim: int,
         num_heads: int,
         rank: int,
-        dropout: float = 0.0,
         bias: bool = False,
         kdim: int | None = None,
         vdim: int | None = None,
@@ -58,7 +56,6 @@ class LoRAMultiheadAttention(BaseLoRAModule[nn.MultiheadAttention]):
             embed_dim: Embedding dimension of the base attention layer.
             num_heads: Number of attention heads.
             rank: Rank of each low-rank projection.
-            dropout: Dropout probability. Retained for API compatibility.
             bias: Whether the output projection includes a bias.
             kdim: Key embedding dimension. Defaults to ``embed_dim``.
             vdim: Value embedding dimension. Defaults to ``embed_dim``.

@@ -12,9 +12,6 @@ Key design differences from ``lora-pytorch``:
 * ``dropout`` is applied *before* ``in_conv`` (between input and first
   projection).
 * Grouped convolutions are supported via ``math.gcd(groups, rank)``.
-
-The legacy ``LoRAConv2d`` name is kept as an alias for backward
-compatibility with existing checkpoints and tests.
 """
 
 from copy import deepcopy
