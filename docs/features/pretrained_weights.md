@@ -55,7 +55,7 @@ state_dict = weights.get_state_dict(
 )
 ```
 
-Hugging Face weights download through `hf_hub_download`, then load the returned file with `torch.load(..., weights_only=True)` by default. Pass `weights_only=False` only for a trusted legacy artifact that requires full pickle loading. `additional_files` can fetch supporting artifacts into the same local directory. Authentication and download caching follow Hugging Face Hub configuration.
+Hugging Face weights download through `hf_hub_download`, then load the returned file with `torch.load(..., weights_only=True)`. `additional_files` can fetch supporting artifacts into the same local directory. Authentication and download caching follow Hugging Face Hub configuration.
 
 ## Base Lightning integration
 

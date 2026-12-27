@@ -4,20 +4,20 @@ import argparse
 from pathlib import Path
 import sys
 
-import torch
 from torch import nn
 
 from lit_wsl.__about__ import __version__
+from lit_wsl.utils.checkpoint import extract_state_dict, load_checkpoint_as_dict
 
 
 def load_checkpoint(checkpoint_path: str) -> dict:
     """Load a checkpoint file and extract state dict.
 
     Args:
-        checkpoint_path: Path to checkpoint file
+        checkpoint_path: Path to checkpoint file.
 
     Returns:
-        State dictionary from checkpoint
+        State dictionary from checkpoint.
 
     Raises:
         FileNotFoundError: If checkpoint file doesn't exist
@@ -28,13 +28,10 @@ def load_checkpoint(checkpoint_path: str) -> dict:
         raise FileNotFoundError(f"Checkpoint not found: {checkpoint_path}")
 
     try:
-        checkpoint = torch.load(checkpoint_path, map_location="cpu", weights_only=False)  # nosec B614
-    except Exception as e:
-        raise RuntimeError(f"Failed to load checkpoint: {e}") from e
-
-    if isinstance(checkpoint, dict) and "state_dict" in checkpoint:
-        return checkpoint["state_dict"]
-    return checkpoint
+        checkpoint = load_checkpoint_as_dict(path)
+        return extract_state_dict(checkpoint)
+    except Exception as error:
+        raise RuntimeError(f"Failed to load checkpoint: {error}") from error
 
 
 def load_model_class(model_spec: str) -> type[nn.Module]:
@@ -68,8 +65,8 @@ def load_model_class(model_spec: str) -> type[nn.Module]:
     except AttributeError as e:
         raise AttributeError(f"Class '{class_name}' not found in module '{module_path}'") from e
 
-    if not issubclass(model_class, nn.Module):
-        raise TypeError(f"{class_name} is not a torch.nn.Module")
+    if not isinstance(model_class, type) or not issubclass(model_class, nn.Module):
+        raise TypeError(f"{class_name} is not a torch.nn.Module class")
 
     return model_class
 
@@ -85,14 +82,14 @@ def cmd_visualize_hierarchy(args: argparse.Namespace) -> int:
     """
     from lit_wsl.mapper.weight_mapper import WeightMapper
 
+    if not args.model:
+        print("Error: --model is required when visualizing the target hierarchy", file=sys.stderr)
+        return 1
+
     try:
         state_dict = load_checkpoint(args.checkpoint)
-
-        if args.model:
-            model_class = load_model_class(args.model)
-            target_model = model_class()
-        else:
-            raise ValueError("--model is required when visualizing the target hierarchy")
+        model_class = load_model_class(args.model)
+        target_model = model_class()
 
         mapper = WeightMapper.from_state_dict(
             source_state_dict=state_dict,
@@ -153,11 +150,11 @@ def cmd_visualize_hierarchy(args: argparse.Namespace) -> int:
                 console.save_text(args.output)
                 print(f"Saved to {args.output}")
 
-        return 0
-
     except Exception as e:
         print(f"Error: {e}", file=sys.stderr)
         return 1
+
+    return 0
 
 
 def cmd_visualize_mapping(args: argparse.Namespace) -> int:
@@ -213,8 +210,6 @@ def cmd_visualize_mapping(args: argparse.Namespace) -> int:
                 console.save_text(args.output)
                 print(f"\nSaved to {args.output}")
 
-        return 0
-
     except Exception as e:
         print(f"Error: {e}", file=sys.stderr)
         import traceback
@@ -222,6 +217,8 @@ def cmd_visualize_mapping(args: argparse.Namespace) -> int:
         if args.verbose:
             traceback.print_exc()
         return 1
+
+    return 0
 
 
 def cmd_analyze_mapping(args: argparse.Namespace) -> int:
@@ -275,8 +272,6 @@ def cmd_analyze_mapping(args: argparse.Namespace) -> int:
                 max_depth=args.max_depth,
             )
 
-        return 0
-
     except Exception as e:
         print(f"Error: {e}", file=sys.stderr)
         import traceback
@@ -284,6 +279,8 @@ def cmd_analyze_mapping(args: argparse.Namespace) -> int:
         if args.verbose:
             traceback.print_exc()
         return 1
+
+    return 0
 
 
 def cmd_version(args: argparse.Namespace) -> int:
@@ -343,7 +340,7 @@ def create_parser() -> argparse.ArgumentParser:
     )
     hierarchy_parser.add_argument(
         "--show-shapes",
-        action="store_true",
+        action=argparse.BooleanOptionalAction,
         default=True,
         help="Show parameter shapes (default: true)",
     )
@@ -384,7 +381,7 @@ def create_parser() -> argparse.ArgumentParser:
     )
     mapping_parser.add_argument(
         "--show-unmatched",
-        action="store_true",
+        action=argparse.BooleanOptionalAction,
         default=True,
         help="Show unmatched parameters (default: true)",
     )
@@ -443,13 +440,13 @@ def create_parser() -> argparse.ArgumentParser:
     )
     analyze_parser.add_argument(
         "--show-hierarchy",
-        action="store_true",
+        action=argparse.BooleanOptionalAction,
         default=True,
         help="Show hierarchical tree structures (default: true)",
     )
     analyze_parser.add_argument(
         "--show-unmatched",
-        action="store_true",
+        action=argparse.BooleanOptionalAction,
         default=True,
         help="Show unmatched parameters (default: true)",
     )
