@@ -1,8 +1,8 @@
-"""TorchAO config discovery and compatibility helpers."""
+"""TorchAO config discovery helpers."""
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Literal
+from typing import TYPE_CHECKING
 
 from lit_wsl.utils.dependencies import _TORCHAO_AVAILABLE
 
@@ -56,16 +56,3 @@ def get_supported_torchao_qat_configs() -> dict[str, type[AOBaseConfig]]:
     """Return torchao config classes supported by this package's QAT policy."""
     available = get_available_torchao_quantization_configs()
     return {name: available[name] for name in _SUPPORTED_TORCHAO_QAT_CONFIG_NAMES if name in available}
-
-
-def infer_torchao_quantization_scheme(config: object) -> Literal["dynamic", "weight"] | None:
-    """Infer a compatibility scheme label from a torchao config instance."""
-    if config is None:
-        return None
-
-    config_name = type(config).__name__
-    if "DynamicActivation" in config_name:
-        return "dynamic"
-    if "WeightOnly" in config_name:
-        return "weight"
-    return None
