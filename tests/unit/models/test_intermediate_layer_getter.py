@@ -2,8 +2,7 @@ import pytest
 import torch
 from torch import nn
 
-from lit_wsl.models import IntermediateLayerGetter
-from lit_wsl.models.intermediate_layer_getter import rgetattr
+from lit_wsl.utils.intermediate_layer_getter import IntermediateLayerGetter, rgetattr
 
 
 class SimpleModel(nn.Module):

@@ -8,7 +8,7 @@
 import torch
 from torchvision.models import resnet18
 
-from lit_wsl.models.intermediate_layer_getter import IntermediateLayerGetter
+from lit_wsl.utils.intermediate_layer_getter import IntermediateLayerGetter
 
 model = resnet18()
 layer_getter = IntermediateLayerGetter(
@@ -53,11 +53,16 @@ Hooks are removed after the wrapped forward pass completes.
 Set `keep_output=False` to omit the final model output:
 
 ```python
-intermediate_outputs, model_output = layer_getter(x)
+layer_getter = IntermediateLayerGetter(
+    model,
+    return_layers={"layer4": "final_features"},
+    keep_output=False,
+)
 
+intermediate_outputs, model_output = layer_getter(x)
 assert model_output is None
 ```
 
 ## Source
 
-[IntermediateLayerGetter source](../../src/lit_wsl/models/intermediate_layer_getter.py)
+[IntermediateLayerGetter source](https://github.com/twsl/lit-wsl/blob/main/src/lit_wsl/utils/intermediate_layer_getter.py)

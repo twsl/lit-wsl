@@ -81,6 +81,25 @@ def test_load_checkpoint_as_dict_nonexistent() -> None:
         load_checkpoint_as_dict("nonexistent_file.pt")
 
 
+def test_load_checkpoint_as_dict_rejects_custom_object_by_default(tmp_path: Path) -> None:
+    checkpoint_path = tmp_path / "custom_model.pt"
+    torch.save(CustomModel(), checkpoint_path)
+
+    with pytest.raises(Exception, match="Weights only load failed|trusted"):
+        load_checkpoint_as_dict(checkpoint_path)
+
+
+def test_load_checkpoint_as_dict_allows_custom_object_with_explicit_opt_in(tmp_path: Path) -> None:
+    checkpoint_path = tmp_path / "custom_model.pt"
+    torch.save(CustomModel(), checkpoint_path)
+
+    with pytest.warns(UserWarning, match="full pickle"):
+        loaded = load_checkpoint_as_dict(checkpoint_path, allow_unsafe_pickle=True)
+
+    assert loaded["__class__"].endswith("CustomModel")
+    assert "state_dict" in loaded
+
+
 def test_extract_state_dict_from_dict() -> None:
     """Test extracting state_dict from various checkpoint formats."""
     state_dict = {

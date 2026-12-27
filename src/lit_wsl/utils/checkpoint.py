@@ -1,6 +1,7 @@
 from pathlib import Path
 import pickle  # nosec B403
 from typing import Any, cast
+import warnings
 
 import torch
 from torch import Tensor, nn
@@ -71,19 +72,23 @@ class DynamicUnpickler(pickle.Unpickler):
             return DynamicProxy
 
 
-def load_checkpoint_as_dict(checkpoint_path: str | Path) -> dict[str, Any]:
-    """Load a PyTorch checkpoint without requiring original class definitions.
+def load_checkpoint_as_dict(
+    checkpoint_path: str | Path,
+    *,
+    allow_unsafe_pickle: bool = False,
+) -> dict[str, Any]:
+    """Load a PyTorch checkpoint as a dictionary.
 
-    This function can load any PyTorch checkpoint (.pt, .pth, .ckpt) and returns
-    the content as a dictionary, even if the original model classes are not available.
+    Safe tensor-only loading is used by default. Legacy checkpoints containing
+    arbitrary Python objects require explicit trusted-file opt-in.
 
     Args:
         checkpoint_path: Path to the checkpoint file.
+        allow_unsafe_pickle: Permit full pickle loading for trusted legacy checkpoints.
 
     Returns:
-        A dictionary containing the checkpoint data. If the checkpoint contains
-        model instances, they will be converted to DictProxy objects that can
-        be inspected as dictionaries.
+        A dictionary containing the checkpoint data. If compatibility loading is
+        enabled, model instances may be converted to DictProxy objects.
 
     Example:
         >>> checkpoint = load_checkpoint_as_dict("model.pt")
@@ -96,14 +101,20 @@ def load_checkpoint_as_dict(checkpoint_path: str | Path) -> dict[str, Any]:
     if not checkpoint_path.exists():
         raise FileNotFoundError(f"Checkpoint not found: {checkpoint_path}")
 
-    # Monkey-patch pickle.Unpickler temporarily
-    original_unpickler = pickle.Unpickler
-
-    try:
-        pickle.Unpickler = DynamicUnpickler  # ty: ignore[invalid-assignment]
-        loaded_object = torch.load(checkpoint_path, map_location="cpu", weights_only=False)  # nosec B614
-    finally:
-        pickle.Unpickler = original_unpickler
+    if allow_unsafe_pickle:
+        warnings.warn(
+            "Loading a checkpoint with full pickle support can execute arbitrary code; only load trusted files.",
+            UserWarning,
+            stacklevel=2,
+        )
+        original_unpickler = pickle.Unpickler
+        try:
+            pickle.Unpickler = DynamicUnpickler  # ty: ignore[invalid-assignment]
+            loaded_object = torch.load(checkpoint_path, map_location="cpu", weights_only=False)  # nosec B614
+        finally:
+            pickle.Unpickler = original_unpickler
+    else:
+        loaded_object = torch.load(checkpoint_path, map_location="cpu", weights_only=True)  # nosec B614
 
     def convert_to_dict(obj: Any) -> Any:
         if isinstance(obj, nn.Module):

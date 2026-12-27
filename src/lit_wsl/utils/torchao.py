@@ -23,7 +23,7 @@ def get_torchao_quantization_config(config_name: str) -> type[AOBaseConfig] | No
     """Return a torchao quantization config class by public class name."""
     if not _TORCHAO_AVAILABLE:
         return None
-    if not isinstance(config_name, str) or not config_name:
+    if not config_name:
         raise ValueError("`config_name` must be a non-empty string.")
 
     from torchao import quantization as torchao_quantization
