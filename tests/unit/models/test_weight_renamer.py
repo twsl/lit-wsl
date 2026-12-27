@@ -5,7 +5,7 @@ import pytest
 import torch
 from torch import nn
 
-from lit_wsl.models.weight_renamer import WeightRenamer, rename_checkpoint_keys
+from lit_wsl.data.weights.renamer import WeightRenamer, rename_checkpoint_keys
 
 
 class SimpleModel(nn.Module):
@@ -136,7 +136,12 @@ class TestWeightRenamer:
 
     def test_state_dict_extraction_from_direct_model(self, direct_model_path: Path) -> None:
         """Test state_dict extraction when checkpoint is a direct model object."""
-        renamer = WeightRenamer(direct_model_path, use_checkpoint_loader=True)
+        with pytest.warns(UserWarning, match="full pickle"):
+            renamer = WeightRenamer(
+                direct_model_path,
+                use_checkpoint_loader=True,
+                allow_unsafe_pickle=True,
+            )
         state_dict = renamer.state_dict
         assert isinstance(state_dict, dict)
         assert "layer1.weight" in state_dict
@@ -393,7 +398,12 @@ class TestWeightRenamer:
         assert "layer1.weight" not in loaded["state_dict"]
 
     def test_direct_model_rename_save_round_trip(self, direct_model_path: Path, tmp_path: Path) -> None:
-        renamer = WeightRenamer(direct_model_path, use_checkpoint_loader=True)
+        with pytest.warns(UserWarning, match="full pickle"):
+            renamer = WeightRenamer(
+                direct_model_path,
+                use_checkpoint_loader=True,
+                allow_unsafe_pickle=True,
+            )
 
         renamer.rename_keys(
             {

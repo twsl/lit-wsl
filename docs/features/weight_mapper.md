@@ -9,10 +9,10 @@ Use the mapping with `WeightRenamer` to rename keys in a checkpoint before loadi
 ```python
 import torch
 
+from lit_wsl.data.weights import WeightRenamer
 from lit_wsl.mapper import WeightMapper
-from lit_wsl.models.weight_renamer import WeightRenamer
 
-source_state = torch.load("source.pth", map_location="cpu")
+source_state = torch.load("source.pth", map_location="cpu", weights_only=True)
 target_model = TargetModel()
 
 mapper = WeightMapper.from_state_dict(source_state, target_model)
@@ -65,6 +65,8 @@ mapper = WeightMapper.from_checkpoint(
     target_module=target_model,
 )
 ```
+
+Checkpoint loading uses `weights_only=True` by default. For a trusted legacy file that contains custom Python model objects, pass `allow_unsafe_pickle=True`; full pickle loading can execute arbitrary code.
 
 Both `from_state_dict()` and `from_checkpoint()` accept the same matching options as `WeightMapper.__init__()`.
 
@@ -357,7 +359,7 @@ Validation requires source and target modules. It is skipped or reported as an e
 ## Apply a mapping
 
 ```python
-from lit_wsl.models.weight_renamer import WeightRenamer
+from lit_wsl.data.weights import WeightRenamer
 
 mapping = result.get_mapping()
 
@@ -365,7 +367,7 @@ renamer = WeightRenamer("source.pth")
 renamer.rename_keys(mapping)
 renamer.save("adapted.pth")
 
-state = torch.load("adapted.pth", map_location="cpu")
+state = torch.load("adapted.pth", map_location="cpu", weights_only=True)
 target_model.load_state_dict(state, strict=False)
 ```
 
@@ -410,6 +412,11 @@ print(script)
 - Output validation depends on a forward pass being valid for the supplied or inferred input.
 - Structural and name heuristics cannot prove semantic equivalence.
 
+## Related workflows
+
+- [Weight Mapping CLI](weight_mapping_cli.md) for terminal inspection and reports.
+- [Weight Renamer](weight_renamer.md) for applying a reviewed mapping.
+
 ## Source
 
-[WeightMapper source](../../src/lit_wsl/mapper/weight_mapper.py)
+[WeightMapper source](https://github.com/twsl/lit-wsl/blob/main/src/lit_wsl/mapper/weight_mapper.py)

@@ -5,7 +5,7 @@
 ## Rename checkpoint keys
 
 ```python
-from lit_wsl.models.weight_renamer import WeightRenamer
+from lit_wsl.data.weights import WeightRenamer
 
 renamer = WeightRenamer("old_model.pth")
 renamer.rename_keys(
@@ -43,9 +43,9 @@ state_dict = renamer.state_dict
 print(state_dict.keys())
 ```
 
-## Loading model objects
+## Loading nested checkpoints and model objects
 
-Use the checkpoint loader when the source file contains a model object or nested custom checkpoint structure:
+Use the checkpoint loader to normalize nested checkpoint wrappers:
 
 ```python
 renamer = WeightRenamer(
@@ -54,13 +54,23 @@ renamer = WeightRenamer(
 )
 ```
 
-The default loader uses `torch.load(..., weights_only=True)` for standard state dictionaries and checkpoints.
+Loading remains tensor-only and uses `torch.load(..., weights_only=True)`. A legacy checkpoint containing a full custom model object requires explicit trusted-file opt-in:
+
+```python
+renamer = WeightRenamer(
+    "old_model.ckpt",
+    use_checkpoint_loader=True,
+    allow_unsafe_pickle=True,
+)
+```
+
+Full pickle loading can execute arbitrary code. Use it only with a file whose source is trusted.
 
 ## Workflow with WeightMapper
 
 ```python
+from lit_wsl.data.weights import WeightRenamer
 from lit_wsl.mapper import WeightMapper
-from lit_wsl.models.weight_renamer import WeightRenamer
 
 mapper = WeightMapper.from_checkpoint("old_model.pth", target_model)
 result = mapper.suggest_mapping(threshold=0.6)
@@ -72,6 +82,11 @@ renamer.save("adapted_model.pth")
 
 Review unmatched parameters before loading adapted weights with strict state loading disabled.
 
+## Related workflows
+
+- [Weight Mapper](weight_mapper.md) suggests names and shapes to rename.
+- [Weight Mapping CLI](weight_mapping_cli.md) visualizes mapping candidates.
+
 ## Source
 
-[WeightRenamer source](../../src/lit_wsl/models/weight_renamer.py)
+[WeightRenamer source](https://github.com/twsl/lit-wsl/blob/main/src/lit_wsl/data/weights/renamer.py)

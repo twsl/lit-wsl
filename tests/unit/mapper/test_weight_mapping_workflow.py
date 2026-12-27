@@ -1,10 +1,37 @@
 from pathlib import Path
 
+import pytest
 import torch
 from torch import Tensor, nn
 
+from lit_wsl.data.weights.renamer import WeightRenamer
 from lit_wsl.mapper.weight_mapper import WeightMapper
-from lit_wsl.models.weight_renamer import WeightRenamer
+
+
+def test_from_checkpoint_defaults_to_safe_loading(tmp_path: Path) -> None:
+    checkpoint_path = tmp_path / "weights.pt"
+    torch.save(nn.Linear(4, 2).state_dict(), checkpoint_path)
+
+    mapper = WeightMapper.from_checkpoint(checkpoint_path, nn.Linear(4, 2))
+
+    assert set(mapper.source_params) == {"weight", "bias"}
+
+
+def test_from_checkpoint_requires_opt_in_for_model_objects(tmp_path: Path) -> None:
+    checkpoint_path = tmp_path / "model.pt"
+    torch.save(nn.Linear(4, 2), checkpoint_path)
+
+    with pytest.raises(Exception, match="Weights only load failed|trusted"):
+        WeightMapper.from_checkpoint(checkpoint_path, nn.Linear(4, 2))
+
+    with pytest.warns(UserWarning, match="full pickle"):
+        mapper = WeightMapper.from_checkpoint(
+            checkpoint_path,
+            nn.Linear(4, 2),
+            allow_unsafe_pickle=True,
+        )
+
+    assert set(mapper.source_params) == {"weight", "bias"}
 
 
 def test_complete_weight_mapping_workflow(
@@ -35,7 +62,6 @@ def test_complete_weight_mapping_workflow(
     mapper = WeightMapper.from_state_dict(checkpoint["state_dict"], new_model)
     result = mapper.suggest_mapping(threshold=0.5)
     mapping = result.get_mapping()
-    unmatched = result.get_unmatched()
 
     # Verify we found a good mapping
     assert len(mapping) > 0
@@ -178,7 +204,6 @@ def test_partial_weight_mapping(tmp_path: Path, simple_model_class: nn.Module, r
     mapper = WeightMapper.from_state_dict(checkpoint["state_dict"], target_model)
     result = mapper.suggest_mapping(threshold=0.5)
     mapping = result.get_mapping()
-    unmatched_from_suggest = result.get_unmatched()
 
     # Should find some compatible layers
     assert len(mapping) > 0
@@ -235,7 +260,6 @@ def test_mapping_analysis_and_export(
     mapper = WeightMapper(source_model, target_model)
     result = mapper.suggest_mapping()
     mapping = result.get_mapping()
-    unmatched = result.get_unmatched()
     assert len(mapping) > 0  # Should find mappings
 
     # 3. Print analysis
@@ -245,7 +269,6 @@ def test_mapping_analysis_and_export(
 
     # 4. Get mapping with scores
     mappings_with_scores = result.get_mapping_with_scores()
-    unmatched_with_scores = result.get_unmatched()
     assert len(mappings_with_scores) > 0
 
     # Each item should be a dict entry with (target_name, score)
@@ -299,10 +322,8 @@ def test_execution_order_impact_on_workflow(
 
     result_no_order = mapper_no_order.suggest_mapping(threshold=0.5)
     mapping_no_order = result_no_order.get_mapping()
-    unmatched_no_order = result_no_order.get_unmatched()
     result_with_order = mapper_with_order.suggest_mapping(threshold=0.5)
     mapping_with_order = result_with_order.get_mapping()
-    unmatched_with_order = result_with_order.get_unmatched()
 
     # 5. Get scores for comparison
     scores_no_order_dict = result_no_order.get_mapping_with_scores()
