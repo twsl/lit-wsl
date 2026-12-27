@@ -1,6 +1,6 @@
 import pytest
 import torch
-from torch.utils.data import DataLoader
+from torch.utils.data import DataLoader, SequentialSampler
 
 from lit_wsl.data.dummy import DummyDataModule, DummyDataset
 from lit_wsl.training.stages import Stage
@@ -147,7 +147,8 @@ class TestDummyDataset:
 
         sample = ds[0]
         assert isinstance(sample, tuple)
-        assert len(sample) == 0
+        assert len(sample) == 1
+        assert sample[0].shape == torch.Size([])
 
 
 class TestDummyDataModule:
@@ -175,3 +176,11 @@ class TestDummyDataModule:
 
         assert configured_loader.collate_fn is instance_collate
         assert override_loader.collate_fn is override_collate
+
+        assert data_module.batch_size == 2
+        assert data_module.num_workers == 0
+        assert data_module.collate_fn is instance_collate
+
+        sampler = SequentialSampler(data_module.train_dataset)
+        sampler_loader = data_module.get_dataloader(data_module.train_dataset, sampler)
+        assert sampler_loader.sampler is sampler

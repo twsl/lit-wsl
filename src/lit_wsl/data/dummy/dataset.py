@@ -1,21 +1,11 @@
-from abc import abstractmethod
-from collections.abc import Callable
-from pathlib import Path
-from typing import Any, Generic, TypeVar
-
-import lightning.pytorch as pl
 import torch
-from torch import Tensor, nn
-from torch.utils.data import DataLoader, Dataset
+from torch import Tensor
 
+from lit_wsl.data.datasets.dataset import BaseDataset
 from lit_wsl.training.stages import Stage
 
-LightningModuleType = TypeVar("LightningModuleType", bound=pl.LightningModule)
 
-InputType = TypeVar("InputType", bound=Tensor)
-
-
-class DummyDataset(Dataset):
+class DummyDataset(BaseDataset[tuple[Tensor, ...]]):
     def __init__(self, stage: Stage, *shapes: tuple[int, ...], num_samples: int = 1000) -> None:
         """Initialize a new dummy dataset.
 
@@ -25,7 +15,8 @@ class DummyDataset(Dataset):
             num_samples: The number of samples to generate.
 
         Example:
-            >>> ds = DummyDataset((1, 28, 28), (1,))
+            >>> from torch.utils.data import DataLoader
+            >>> ds = DummyDataset(Stage.Training, (1, 28, 28), (1,))
             >>> dl = DataLoader(ds, batch_size=7)
             >>> # get first batch
             >>> batch = next(iter(dl))
@@ -38,7 +29,7 @@ class DummyDataset(Dataset):
         Raises:
             ValueError: If `num_samples` is less than 1.
         """
-        super().__init__()
+        super().__init__(stage)
         self.stage = stage
         self.shapes = shapes
 
@@ -51,9 +42,5 @@ class DummyDataset(Dataset):
         return self.num_samples
 
     def __getitem__(self, index: int) -> tuple[Tensor, ...]:
-        sample = []
-        for shape in self.shapes:
-            if len(shape) > 0:
-                spl = torch.rand(*shape)
-                sample.append(spl)
+        sample = [torch.rand(shape) for shape in self.shapes]
         return tuple(sample)
