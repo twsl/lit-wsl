@@ -168,3 +168,5 @@ cython_debug/
 /logs/
 /models/
 /lightning_logs/
+
+.tokscale/

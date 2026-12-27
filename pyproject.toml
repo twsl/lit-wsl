@@ -23,6 +23,9 @@ dependencies = [
     "lightning>=2.6.6",
     "torch>=2.15.0",
     "scipy>=1.18.1",
+    "tensordict>=0.16",
+    "torchdata>=0.11.0",
+    "rich>=15.0.0",
 ]
 
 [project.optional-dependencies]
