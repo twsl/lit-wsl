@@ -81,7 +81,6 @@ def get_accelerator_devices() -> list[AcceleratorDevice]:
 
 ACCELERATOR_PARAMS = get_available_accelerators()
 ACCELERATOR_DEVICE_PARAMS = get_accelerator_devices()
-AVAILABLE_ACCELERATORS = ACCELERATOR_PARAMS
 
 
 class ModelTester[LightningModuleType: pl.LightningModule, InputType: Tensor]:
