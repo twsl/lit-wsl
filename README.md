@@ -45,8 +45,8 @@ uv add lit-wsl
 
 ```python
 from lightning import Trainer
-from lit_wsl.mapper.weight_mapper import WeightMapper
-from lit_wsl.models.weight_renamer import WeightRenamer
+from lit_wsl.data.weights import WeightRenamer
+from lit_wsl.mapper import WeightMapper
 from lit_wsl import callbacks
 
 # add callbacks
