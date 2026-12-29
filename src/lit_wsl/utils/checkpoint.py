@@ -187,6 +187,29 @@ def extract_state_dict(checkpoint: dict | Any) -> dict[str, Tensor]:
                     subprefix = f"{prefix}.{name}" if prefix else name
                     state_dict.update(extract_from_module(submodule, subprefix))
 
+        elif isinstance(module, dict):
+            nested_state_dict = module.get("state_dict")
+            if isinstance(nested_state_dict, dict):
+                for name, value in nested_state_dict.items():
+                    if isinstance(value, Tensor):
+                        key = f"{prefix}.{name}" if prefix else name
+                        state_dict[key] = value
+
+            for name, param in module.get("_parameters", {}).items():
+                if param is not None:
+                    key = f"{prefix}.{name}" if prefix else name
+                    state_dict[key] = param
+
+            for name, buffer in module.get("_buffers", {}).items():
+                if buffer is not None:
+                    key = f"{prefix}.{name}" if prefix else name
+                    state_dict[key] = buffer
+
+            for name, submodule in module.get("_modules", {}).items():
+                if submodule is not None:
+                    subprefix = f"{prefix}.{name}" if prefix else name
+                    state_dict.update(extract_from_module(submodule, subprefix))
+
         # Handle regular PyTorch modules
         elif hasattr(module, "_parameters"):
             for name, param in getattr(module, "_parameters", {}).items():
@@ -212,6 +235,10 @@ def extract_state_dict(checkpoint: dict | Any) -> dict[str, Tensor]:
         # Check common keys
         if "state_dict" in checkpoint:
             return checkpoint["state_dict"]
+        elif all(key in checkpoint for key in ("_modules", "_parameters", "_buffers")):
+            result = extract_from_module(checkpoint)
+            if result:
+                return result
         elif "model" in checkpoint:
             model_obj = checkpoint["model"]
             if isinstance(model_obj, dict):
