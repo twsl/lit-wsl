@@ -29,9 +29,16 @@ class _FuseableModel(torch.nn.Module):
         super().__init__()
         self.fused = False
         self.conv = torch.nn.Conv2d(3, 16, 3)
+        self.linear = torch.nn.Linear(16, 4)
 
     def fuse_model(self) -> None:
         self.fused = True
+
+
+class _ConvOnlyModel(torch.nn.Module):
+    def __init__(self) -> None:
+        super().__init__()
+        self.conv = torch.nn.Conv2d(3, 16, 3)
 
 
 def test_concrete_quant_type_is_forwarded() -> None:
@@ -47,38 +54,6 @@ def test_concrete_quant_type_is_forwarded() -> None:
     assert callback.quant_type is quant_type
     assert callback.settings.modules_to_not_convert == ("lm_head", "model.layers.0")
     assert callback._create_base_config() is quant_type
-
-
-def test_scheme_is_inferred_for_weight_only_config() -> None:
-    settings = QuantizationSettings(quant_type=Int4WeightOnlyConfig(group_size=64))
-
-    assert settings.scheme == "weight"
-
-
-def test_scheme_is_inferred_for_dynamic_config() -> None:
-    quant_type = Int8DynamicActivationIntxWeightConfig(weight_dtype=torch.int8)
-    settings = QuantizationSettings(quant_type=quant_type)
-
-    assert settings.scheme == "dynamic"
-
-
-def test_scheme_conflict_is_rejected() -> None:
-    with pytest.raises(ValueError, match="conflicts with quant_type"):
-        QuantizationSettings(
-            quant_type=Int4WeightOnlyConfig(),
-            scheme="dynamic",
-        )
-
-
-def test_backend_is_preserved_as_compatibility_metadata() -> None:
-    settings = QuantizationSettings(
-        quant_type=Int4WeightOnlyConfig(),
-        backend="custom-backend",
-    )
-    callback = QuantizationAwareTrainingCallback(settings=settings)
-
-    assert settings.backend == "custom-backend"
-    assert callback.backend == "custom-backend"
 
 
 def test_settings_are_forwarded() -> None:
@@ -115,6 +90,38 @@ def test_prepare_fuses_and_marks_model_prepared(monkeypatch: pytest.MonkeyPatch)
     assert quantize_calls[0][0] is model
     assert quantize_calls[0][1].step == QATStep.PREPARE
     assert quantize_calls[0][2](torch.nn.Linear(2, 2), "model.linear") is True
+
+
+@pytest.mark.parametrize(
+    ("model", "modules_to_not_convert"),
+    [
+        (_ConvOnlyModel(), ()),
+        (torch.nn.Sequential(torch.nn.Linear(4, 4)), ("0",)),
+    ],
+)
+def test_prepare_rejects_models_without_eligible_linear_modules(
+    monkeypatch: pytest.MonkeyPatch,
+    model: torch.nn.Module,
+    modules_to_not_convert: tuple[str, ...],
+) -> None:
+    monkeypatch.setattr(
+        "lit_wsl.callbacks.quantization.quantize_",
+        lambda *_args, **_kwargs: pytest.fail("quantize_ should not run without eligible modules"),
+    )
+    callback = QuantizationAwareTrainingCallback(
+        QuantizationSettings(
+            quant_type=Int4WeightOnlyConfig(),
+            modules_to_not_convert=modules_to_not_convert,
+        )
+    )
+
+    with pytest.raises(ValueError, match="eligible torch.nn.Linear"):
+        callback.on_fit_start(
+            trainer=cast(Any, None),
+            pl_module=cast(Any, _DummyLightningModule(model)),
+        )
+
+    assert callback._prepared is False
 
 
 def test_convert_on_fit_end(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -212,11 +219,12 @@ def test_wrong_quant_type_is_rejected() -> None:
         QuantizationSettings(quant_type=cast(Any, object()))
 
 
-def test_invalid_module_selector_is_rejected() -> None:
+@pytest.mark.parametrize("selector", ["", 1])
+def test_invalid_module_selector_is_rejected(selector: Any) -> None:
     with pytest.raises(ValueError, match="Module selectors"):
         QuantizationSettings(
             quant_type=Int4WeightOnlyConfig(),
-            modules_to_not_convert=("",),
+            modules_to_not_convert=(selector,),
         )
 
 

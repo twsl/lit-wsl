@@ -17,21 +17,12 @@ def test_from_checkpoint_defaults_to_safe_loading(tmp_path: Path) -> None:
     assert set(mapper.source_params) == {"weight", "bias"}
 
 
-def test_from_checkpoint_requires_opt_in_for_model_objects(tmp_path: Path) -> None:
+def test_from_checkpoint_rejects_model_objects(tmp_path: Path) -> None:
     checkpoint_path = tmp_path / "model.pt"
     torch.save(nn.Linear(4, 2), checkpoint_path)
 
     with pytest.raises(Exception, match="Weights only load failed|trusted"):
         WeightMapper.from_checkpoint(checkpoint_path, nn.Linear(4, 2))
-
-    with pytest.warns(UserWarning, match="full pickle"):
-        mapper = WeightMapper.from_checkpoint(
-            checkpoint_path,
-            nn.Linear(4, 2),
-            allow_unsafe_pickle=True,
-        )
-
-    assert set(mapper.source_params) == {"weight", "bias"}
 
 
 def test_complete_weight_mapping_workflow(
@@ -61,7 +52,7 @@ def test_complete_weight_mapping_workflow(
     checkpoint = torch.load(checkpoint_path)  # nosec B614
     mapper = WeightMapper.from_state_dict(checkpoint["state_dict"], new_model)
     result = mapper.suggest_mapping(threshold=0.5)
-    mapping = result.get_mapping()
+    mapping = result.mapping
 
     # Verify we found a good mapping
     assert len(mapping) > 0
@@ -140,8 +131,8 @@ def test_weight_mapping_with_identical_architectures(tmp_path: Path, simple_mode
     checkpoint = torch.load(checkpoint_path)  # nosec B614
     mapper = WeightMapper.from_state_dict(checkpoint["state_dict"], target_model)
     result = mapper.suggest_mapping()
-    mapping = result.get_mapping()
-    _unmatched = result.get_unmatched()
+    mapping = result.mapping
+    _unmatched = result.unmatched
 
     # With identical architectures, all trainable parameters should map
     # Note: With default buffer_matching_mode='exclude', only trainable params (12) are matched
@@ -203,7 +194,7 @@ def test_partial_weight_mapping(tmp_path: Path, simple_model_class: nn.Module, r
     checkpoint = torch.load(checkpoint_path)  # nosec B614
     mapper = WeightMapper.from_state_dict(checkpoint["state_dict"], target_model)
     result = mapper.suggest_mapping(threshold=0.5)
-    mapping = result.get_mapping()
+    mapping = result.mapping
 
     # Should find some compatible layers
     assert len(mapping) > 0
@@ -218,12 +209,11 @@ def test_partial_weight_mapping(tmp_path: Path, simple_model_class: nn.Module, r
         )
 
     # 5. Get unmatched parameters
-    unmatched = mapper.get_unmatched()
-    print(f"Unmatched source params: {len(unmatched['source'])}")
-    print(f"Unmatched target params: {len(unmatched['target'])}")
+    print(f"Unmatched source params: {len(result.unmatched_params)}")
+    print(f"Unmatched target params: {len(result.unmatched_targets)}")
 
     # Source should have unmatched params (extra layers)
-    assert len(unmatched["source"]) > 0
+    assert result.unmatched_params
 
     # 6. Apply partial mapping
     renamer = WeightRenamer(checkpoint_path)
@@ -259,7 +249,7 @@ def test_mapping_analysis_and_export(
     # 2. Create mapper
     mapper = WeightMapper(source_model, target_model)
     result = mapper.suggest_mapping()
-    mapping = result.get_mapping()
+    mapping = result.mapping
     assert len(mapping) > 0  # Should find mappings
 
     # 3. Print analysis
@@ -321,9 +311,9 @@ def test_execution_order_impact_on_workflow(
     mapper_with_order = WeightMapper.from_state_dict(checkpoint["state_dict"], target_model, dummy_input=dummy_input)
 
     result_no_order = mapper_no_order.suggest_mapping(threshold=0.5)
-    mapping_no_order = result_no_order.get_mapping()
+    mapping_no_order = result_no_order.mapping
     result_with_order = mapper_with_order.suggest_mapping(threshold=0.5)
-    mapping_with_order = result_with_order.get_mapping()
+    mapping_with_order = result_with_order.mapping
 
     # 5. Get scores for comparison
     scores_no_order_dict = result_no_order.get_mapping_with_scores()

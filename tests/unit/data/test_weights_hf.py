@@ -60,10 +60,10 @@ def test_get_state_dict_defaults_to_weights_only(mocker: Any) -> None:
     load_mock.assert_called_once_with("cached-weights.pt", map_location="cpu", weights_only=True)
 
 
-def test_get_state_dict_preserves_explicit_weights_only(mocker: Any) -> None:
+def test_get_state_dict_forces_weights_only(mocker: Any) -> None:
     mocker.patch("lit_wsl.data.weights.hf.hf_hub_download", return_value="cached-weights.pt")
     load_mock = mocker.patch("lit_wsl.data.weights.hf.torch.load", return_value={})
 
     DemoHuggingFaceWeights.DEFAULT.get_state_dict(weights_only=False)
 
-    load_mock.assert_called_once_with("cached-weights.pt", weights_only=False)
+    load_mock.assert_called_once_with("cached-weights.pt", weights_only=True)

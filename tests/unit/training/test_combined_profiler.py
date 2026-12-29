@@ -124,10 +124,3 @@ def test_combined_profiler_profile_keeps_lightning_yield_contract() -> None:
         assert action_name == "custom_action"
 
     profiler.teardown("fit")
-
-
-def test_combined_profiler_accepts_deprecated_output_dir(tmp_path: Path) -> None:
-    with pytest.deprecated_call():
-        profiler = CombinedProfiler(output_dir=tmp_path, export_to_chrome=False)
-
-    assert profiler.dirpath == tmp_path

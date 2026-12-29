@@ -99,19 +99,6 @@ class TestWeightRenamer:
         with pytest.raises(FileNotFoundError):
             WeightRenamer("nonexistent.pth")
 
-    def test_init_with_checkpoint_loader(self, checkpoint_path: Path) -> None:
-        """Test initialization with checkpoint loader enabled."""
-        renamer = WeightRenamer(checkpoint_path, use_checkpoint_loader=True)
-        state_dict = renamer.state_dict
-        assert "layer1.weight" in state_dict
-        assert "layer2.weight" in state_dict
-
-    def test_init_without_checkpoint_loader(self, checkpoint_path: Path) -> None:
-        """Test initialization with checkpoint loader disabled."""
-        renamer = WeightRenamer(checkpoint_path, use_checkpoint_loader=False)
-        state_dict = renamer.state_dict
-        assert "layer1.weight" in state_dict
-
     def test_state_dict_extraction_from_state_dict_key(self, checkpoint_path: Path) -> None:
         """Test state_dict extraction when checkpoint has 'state_dict' key."""
         renamer = WeightRenamer(checkpoint_path)
@@ -133,20 +120,6 @@ class TestWeightRenamer:
         state_dict = renamer.state_dict
         assert isinstance(state_dict, dict)
         assert "layer1.weight" in state_dict
-
-    def test_state_dict_extraction_from_direct_model(self, direct_model_path: Path) -> None:
-        """Test state_dict extraction when checkpoint is a direct model object."""
-        with pytest.warns(UserWarning, match="full pickle"):
-            renamer = WeightRenamer(
-                direct_model_path,
-                use_checkpoint_loader=True,
-                allow_unsafe_pickle=True,
-            )
-        state_dict = renamer.state_dict
-        assert isinstance(state_dict, dict)
-        assert "layer1.weight" in state_dict
-        assert "layer2.weight" in state_dict
-        assert "bn.weight" in state_dict
 
     def test_list_keys(self, checkpoint_path: Path) -> None:
         """Test listing all keys in the state dict."""
@@ -275,7 +248,7 @@ class TestWeightRenamer:
         renamer = WeightRenamer(checkpoint_path)
         renamer.rename_keys({"old.weight": "new.weight"})
 
-        weights = cast(dict[str, Any], renamer.weights)
+        weights = renamer.weights
         model = cast(dict[str, Any], weights["model"])
         assert model["state_dict"] == renamer.state_dict
         assert "new.weight" in renamer.list_keys()
@@ -356,14 +329,14 @@ class TestWeightRenamer:
 
         renamer = WeightRenamer(checkpoint_path)
         renamer.rename_keys({"weight": "renamed.weight"})
-        weights = cast(dict[str, Any], renamer.weights)
+        weights = renamer.weights
         metadata = cast(dict[str, Any], weights["metadata"])
         tags = cast(list[str], metadata["tags"])
         tags.append("mutated")
 
         renamer.restore_backup()
 
-        restored_weights = cast(dict[str, Any], renamer.weights)
+        restored_weights = renamer.weights
         restored_metadata = cast(dict[str, Any], restored_weights["metadata"])
         assert set(renamer.list_keys()) == {"weight"}
         assert torch.equal(renamer.state_dict["weight"], original_weight)
@@ -394,28 +367,6 @@ class TestWeightRenamer:
         renamer.save(checkpoint_path)
 
         loaded = torch.load(checkpoint_path, map_location="cpu", weights_only=True)  # nosec B614
-        assert "backbone.weight" in loaded["state_dict"]
-        assert "layer1.weight" not in loaded["state_dict"]
-
-    def test_direct_model_rename_save_round_trip(self, direct_model_path: Path, tmp_path: Path) -> None:
-        with pytest.warns(UserWarning, match="full pickle"):
-            renamer = WeightRenamer(
-                direct_model_path,
-                use_checkpoint_loader=True,
-                allow_unsafe_pickle=True,
-            )
-
-        renamer.rename_keys(
-            {
-                "layer1.weight": "backbone.weight",
-                "layer1.bias": "backbone.bias",
-            }
-        )
-
-        output_path = tmp_path / "direct_model_renamed.pth"
-        renamer.save(output_path)
-
-        loaded = torch.load(output_path, map_location="cpu", weights_only=True)  # nosec B614
         assert "backbone.weight" in loaded["state_dict"]
         assert "layer1.weight" not in loaded["state_dict"]
 
@@ -651,38 +602,6 @@ class TestRenameCheckpointKeys:
                 tmp_path / "output.pth",
                 key_mapping=cast(Any, [("weight", "new.weight")]),
             )
-
-    def test_with_checkpoint_loader_enabled(self, tmp_path: Path) -> None:
-        """Test with checkpoint loader enabled."""
-        state_dict = {"weight": torch.randn(5, 3)}
-        input_path = tmp_path / "input.pth"
-        torch.save({"state_dict": state_dict}, input_path)
-
-        output_path = tmp_path / "output.pth"
-        rename_checkpoint_keys(
-            input_path,
-            output_path,
-            key_mapping={"weight": "new_weight"},
-            use_checkpoint_loader=True,
-        )
-
-        assert output_path.exists()
-
-    def test_with_checkpoint_loader_disabled(self, tmp_path: Path) -> None:
-        """Test with checkpoint loader disabled."""
-        state_dict = {"weight": torch.randn(5, 3)}
-        input_path = tmp_path / "input.pth"
-        torch.save({"state_dict": state_dict}, input_path)
-
-        output_path = tmp_path / "output.pth"
-        rename_checkpoint_keys(
-            input_path,
-            output_path,
-            key_mapping={"weight": "new_weight"},
-            use_checkpoint_loader=False,
-        )
-
-        assert output_path.exists()
 
 
 class TestComplexWeightTransfer:

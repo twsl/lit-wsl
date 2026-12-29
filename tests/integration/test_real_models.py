@@ -22,9 +22,9 @@ def test_yolo_model_integration():
     mapper = WeightMapper(source_params=source_params, target_params=target_params, dummy_input=dummy_input)
     result = mapper.suggest_mapping(threshold=0.3)
 
-    mapping = result.get_mapping()
+    mapping = result.mapping
 
-    unmatched = result.get_unmatched()
+    unmatched = result.unmatched
 
     assert mapping is not None
     assert isinstance(unmatched, dict)

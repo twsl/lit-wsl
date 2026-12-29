@@ -45,9 +45,9 @@ def test_complex_model_suggest_mapping(complex_model: nn.Module, complex_model_r
     mapper = WeightMapper(source, target)
     result = mapper.suggest_mapping(threshold=0.5)
 
-    mapping = result.get_mapping()
+    mapping = result.mapping
 
-    unmatched = result.get_unmatched()
+    unmatched = result.unmatched
 
     # Should find matches for most parameters despite reorganization
     assert len(mapping) > 0
@@ -67,9 +67,9 @@ def test_complex_model_exact_mapping_coverage(complex_model: nn.Module, complex_
     mapper = WeightMapper(source, target)
     result = mapper.suggest_mapping(threshold=0.5)
 
-    mapping = result.get_mapping()
+    mapping = result.mapping
 
-    unmatched = result.get_unmatched()
+    unmatched = result.unmatched
 
     # Check no duplicate targets
     target_params = list(mapping.values())
@@ -87,10 +87,10 @@ def test_complex_model_nested_module_mapping(complex_model: nn.Module, complex_m
     mapper = WeightMapper(source, target)
     result = mapper.suggest_mapping(threshold=0.5)
 
-    mapping = result.get_mapping()
+    mapping = result.mapping
 
     # Check that backbone.stage1 maps to feature_pyramid.early_features.conv_block_1
-    stage1_params = [k for k in mapping.keys() if "backbone.stage1" in k]
+    stage1_params = [k for k in mapping if "backbone.stage1" in k]
     assert len(stage1_params) > 0, "Should find stage1 parameters"
 
     for param in stage1_params:
@@ -100,7 +100,7 @@ def test_complex_model_nested_module_mapping(complex_model: nn.Module, complex_m
         )
 
     # Check that backbone.stage2 maps to feature_pyramid.early_features.conv_block_2
-    stage2_params = [k for k in mapping.keys() if "backbone.stage2" in k]
+    stage2_params = [k for k in mapping if "backbone.stage2" in k]
     assert len(stage2_params) > 0, "Should find stage2 parameters"
 
     for param in stage2_params:
@@ -116,7 +116,7 @@ def test_complex_model_cross_module_mapping(complex_model: nn.Module, complex_mo
     mapper = WeightMapper(source, target)
     result = mapper.suggest_mapping(threshold=0.5)
 
-    mapping = result.get_mapping()
+    mapping = result.mapping
 
     # backbone.stage3 -> feature_pyramid.late_features.conv_block_3
     stage3_params = [k for k in mapping if "backbone.stage3" in k]
@@ -151,14 +151,12 @@ def test_complex_model_head_mapping(complex_model: nn.Module, complex_model_reim
     mapper = WeightMapper(source, target)
     result = mapper.suggest_mapping(threshold=0.5)
 
-    mapping = result.get_mapping()
+    mapping = result.mapping
 
-    # head.pool -> prediction_head.pool
-    pool_params = [k for k in mapping.keys() if "head.pool" in k]
     # AdaptiveAvgPool2d may not have parameters, only buffers
 
     # head.classifier -> prediction_head.classifier
-    classifier_params = [k for k in mapping.keys() if "head.classifier" in k]
+    classifier_params = [k for k in mapping if "head.classifier" in k]
     assert len(classifier_params) > 0, "Should find classifier parameters"
 
     for param in classifier_params:
@@ -176,7 +174,7 @@ def test_complex_model_mapping_with_scores(complex_model: nn.Module, complex_mod
 
     mappings = result.get_mapping_with_scores()
 
-    unmatched = result.get_unmatched()
+    unmatched = result.unmatched
 
     assert isinstance(mappings, dict)
     assert isinstance(unmatched, dict)
@@ -200,9 +198,9 @@ def test_complex_model_high_threshold(complex_model: nn.Module, complex_model_re
     mapper = WeightMapper(source, target)
     result = mapper.suggest_mapping(threshold=0.95)
 
-    mapping = result.get_mapping()
+    mapping = result.mapping
 
-    unmatched = result.get_unmatched()
+    unmatched = result.unmatched
 
     # High threshold may be strict, but shape matches should still work
     assert isinstance(mapping, dict)
@@ -232,7 +230,7 @@ def test_complex_model_weight_transfer(complex_model: nn.Module, complex_model_r
     mapper = WeightMapper(source, target)
     result = mapper.suggest_mapping(threshold=0.5)
 
-    mapping = result.get_mapping()
+    mapping = result.mapping
 
     # Transfer weights manually using the mapping
     source_state = source.state_dict()
@@ -275,9 +273,9 @@ def test_complex_model_from_state_dict(complex_model: nn.Module, complex_model_r
     # Should still be able to create mappings
     result = mapper.suggest_mapping(threshold=0.5)
 
-    mapping = result.get_mapping()
+    mapping = result.mapping
 
-    _unmatched = result.get_unmatched()
+    _unmatched = result.unmatched
     assert len(mapping) > 0
 
 
@@ -309,7 +307,7 @@ def test_complex_model_from_checkpoint(
 
     result = mapper.suggest_mapping(threshold=0.5)
 
-    mapping = result.get_mapping()
+    mapping = result.mapping
     assert len(mapping) > 0
 
 
@@ -319,14 +317,10 @@ def test_complex_model_unmatched_detection(complex_model: nn.Module, complex_mod
     target = complex_model_reimplemented
 
     mapper = WeightMapper(source, target)
-    mapper.suggest_mapping(threshold=0.99)  # Very strict threshold
+    result = mapper.suggest_mapping(threshold=0.99)  # Very strict threshold
 
-    unmatched = mapper.get_unmatched()
-
-    assert "source" in unmatched
-    assert "target" in unmatched
-    assert isinstance(unmatched["source"], list)
-    assert isinstance(unmatched["target"], list)
+    assert all(match.unmatch_reason for match in result.unmatched_params)
+    assert isinstance(result.unmatched_targets, list)
 
     # With very high threshold, there should be some unmatched (unless perfect name match)
     # The exact count depends on the similarity scoring
@@ -343,7 +337,7 @@ def test_complex_model_custom_weights(complex_model: nn.Module, complex_model_re
     custom_weights = {"shape": 0.9, "name": 0.05, "hierarchy": 0.05}
     result = mapper.suggest_mapping(weights=custom_weights, threshold=0.5)
 
-    mapping = result.get_mapping()
+    mapping = result.mapping
 
     # Should still find matches based on shape
     assert len(mapping) > 0
@@ -377,7 +371,7 @@ def test_complex_model_forward_equivalence(complex_model: nn.Module, complex_mod
     mapper = WeightMapper(source, target)
     result = mapper.suggest_mapping(threshold=0.5)
 
-    mapping = result.get_mapping()
+    mapping = result.mapping
 
     source_state = source.state_dict()
     target_state = target.state_dict()

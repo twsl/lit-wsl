@@ -40,7 +40,7 @@ def test_default_allows_all_mappings() -> None:
 
     # Should find valid mappings based on shape and name similarity
     result = mapper.suggest_mapping()
-    mapping = result.get_mapping()
+    mapping = result.mapping
 
     # Should successfully map parameters (no restrictions blocking matches)
     assert len(mapping) > 0
@@ -56,7 +56,7 @@ def test_explicit_empty_incompatible_pairs() -> None:
 
     # Should find valid mappings (based on shape and other factors)
     result = mapper.suggest_mapping()
-    mapping = result.get_mapping()
+    mapping = result.mapping
 
     # Verify we got some mappings
     assert len(mapping) > 0
@@ -76,7 +76,7 @@ def test_vision_model_incompatible_pairs() -> None:
 
     # Should still find mappings, but with penalties for cross-component matches
     result = mapper.suggest_mapping()
-    mapping = result.get_mapping()
+    mapping = result.mapping
     assert len(mapping) > 0
 
 
@@ -98,7 +98,7 @@ def test_incompatible_pairs_with_from_state_dict() -> None:
 
     # Should still find mappings
     result = mapper.suggest_mapping()
-    mapping = result.get_mapping()
+    mapping = result.mapping
     assert len(mapping) > 0
 
 
@@ -120,8 +120,8 @@ def test_none_equals_default_empty() -> None:
     result1 = mapper1.suggest_mapping()
     result2 = mapper2.suggest_mapping()
     result3 = mapper3.suggest_mapping()
-    mapping1 = result1.get_mapping()
-    mapping2 = result2.get_mapping()
-    mapping3 = result3.get_mapping()
+    mapping1 = result1.mapping
+    mapping2 = result2.mapping
+    mapping3 = result3.mapping
 
     assert mapping1 == mapping2 == mapping3

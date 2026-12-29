@@ -11,7 +11,6 @@ from lit_wsl.testing import EmulatedDDPStrategy
 from lit_wsl.testing.lightning_tester import (
     ACCELERATOR_DEVICE_PARAMS,
     ACCELERATOR_PARAMS,
-    AVAILABLE_ACCELERATORS,
     COMPILE_OPTIONS_PARAMS,
     AcceleratorDevice,
     ModelTester,
@@ -100,7 +99,6 @@ def test_available_accelerators_always_include_cpu() -> None:
 
     assert available
     assert available == ACCELERATOR_PARAMS
-    assert available == AVAILABLE_ACCELERATORS
 
 
 def test_accelerators_are_paired_with_torch_devices() -> None:

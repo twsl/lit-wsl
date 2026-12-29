@@ -55,9 +55,9 @@ def test_suggest_mapping_best_match(simple_model: nn.Module, renamed_model: nn.M
     mapper = WeightMapper(source, target)
     result = mapper.suggest_mapping(threshold=0.5)
 
-    mapping = result.get_mapping()
+    mapping = result.mapping
 
-    unmatched = result.get_unmatched()
+    unmatched = result.unmatched
 
     # Should find matches for most trainable parameters (buffers excluded by default)
     assert len(mapping) >= 10  # At least most trainable params should match
@@ -78,9 +78,9 @@ def test_suggest_mapping_no_threshold(simple_model: nn.Module, renamed_model: nn
     mapper = WeightMapper(source, target)
     result = mapper.suggest_mapping()
 
-    mapping = result.get_mapping()
+    mapping = result.mapping
 
-    unmatched = result.get_unmatched()
+    unmatched = result.unmatched
 
     # Should match all or most trainable parameters by shape (buffers excluded by default)
     assert len(mapping) >= 10
@@ -95,9 +95,9 @@ def test_suggest_mapping_high_threshold(simple_model: nn.Module, renamed_model: 
     mapper = WeightMapper(source, target)
     result = mapper.suggest_mapping(threshold=0.95)
 
-    mapping = result.get_mapping()
+    mapping = result.mapping
 
-    unmatched = result.get_unmatched()
+    unmatched = result.unmatched
 
     # Very high threshold may filter out all matches depending on model similarity
     assert len(mapping) <= 18
@@ -105,40 +105,6 @@ def test_suggest_mapping_high_threshold(simple_model: nn.Module, renamed_model: 
     assert isinstance(unmatched, dict)
     # Verify unmatched dict contains source parameters not in mapping
     assert all(param not in mapping for param in unmatched)
-
-
-def test_get_unmatched(simple_model: nn.Module, renamed_model: nn.Module) -> None:
-    """Test unmatched parameter detection."""
-    source = simple_model
-    target = renamed_model
-
-    mapper = WeightMapper(source, target)
-    mapper.suggest_mapping(threshold=0.99)  # Very high threshold
-
-    unmatched = mapper.get_unmatched()
-
-    assert "source" in unmatched
-    assert "target" in unmatched
-    assert isinstance(unmatched["source"], list)
-    assert isinstance(unmatched["target"], list)
-
-
-def test_get_mapping_dict(simple_model: nn.Module, renamed_model: nn.Module) -> None:
-    """Test getting mapping dictionary."""
-    source = simple_model
-    target = renamed_model
-
-    mapper = WeightMapper(source, target)
-    result = mapper.suggest_mapping()
-
-    mapping = result.get_mapping()
-
-    unmatched = result.get_unmatched()
-
-    mapping_dict = mapper.get_mapping_dict()
-
-    assert isinstance(mapping_dict, dict)
-    assert len(mapping_dict) == len(mapping)
 
 
 def test_get_mapping_with_scores(simple_model: nn.Module, renamed_model: nn.Module) -> None:
@@ -151,12 +117,12 @@ def test_get_mapping_with_scores(simple_model: nn.Module, renamed_model: nn.Modu
 
     mappings = result.get_mapping_with_scores()
 
-    unmatched = result.get_unmatched()
+    unmatched = result.unmatched
 
     assert isinstance(mappings, dict)
     assert isinstance(unmatched, dict)
     # Each value should be a tuple (target_name, score)
-    for src, value in mappings.items():
+    for value in mappings.values():
         assert isinstance(value, tuple)
         assert len(value) == 2
         target_name, score = value
@@ -206,9 +172,9 @@ def test_custom_weights(simple_model: nn.Module, renamed_model: nn.Module) -> No
     custom_weights = {"shape": 0.7, "name": 0.2, "hierarchy": 0.1}
     result = mapper.suggest_mapping(weights=custom_weights)
 
-    mapping = result.get_mapping()
+    mapping = result.mapping
 
-    unmatched = result.get_unmatched()
+    unmatched = result.unmatched
 
     # Should still find matches
     assert len(mapping) > 0
@@ -224,9 +190,7 @@ def test_exact_match_names(simple_model_class: nn.Module) -> None:
     mapper = WeightMapper(source, target)
     result = mapper.suggest_mapping()
 
-    mapping = result.get_mapping()
-
-    unmatched = result.get_unmatched()
+    mapping = result.mapping
 
     # All trainable parameters should match with their exact counterparts (buffers excluded by default)
     assert len(mapping) == 12
@@ -240,9 +204,7 @@ def test_match_with_itself(simple_model: nn.Module) -> None:
     mapper = WeightMapper(simple_model, simple_model)
     result = mapper.suggest_mapping()
 
-    mapping = result.get_mapping()
-
-    unmatched = result.get_unmatched()
+    mapping = result.mapping
 
     # All trainable parameters should map to themselves (buffers excluded by default)
     assert len(mapping) == 12, "Should map all 12 trainable parameters"
@@ -254,15 +216,13 @@ def test_match_with_itself(simple_model: nn.Module) -> None:
     # All scores should be perfect (1.0) since everything is identical
     result = mapper.suggest_mapping()
     mappings_with_scores = result.get_mapping_with_scores()
-    unmatched_scores = result.get_unmatched()
     for source_name, (target_name, score) in mappings_with_scores.items():
         assert score >= 0.85, f"Score for {source_name} should be high (>= 0.85), got {score:.4f}"
         assert source_name == target_name, "Names should match exactly"
 
     # There should be no unmatched parameters
-    unmatched = mapper.get_unmatched()
-    assert len(unmatched["source"]) == 0, "No source parameters should be unmatched"
-    assert len(unmatched["target"]) == 0, "No target parameters should be unmatched"
+    assert not result.unmatched_params
+    assert not result.unmatched_targets
 
 
 def test_from_state_dict(simple_model: nn.Module, renamed_model: nn.Module) -> None:
@@ -277,16 +237,15 @@ def test_from_state_dict(simple_model: nn.Module, renamed_model: nn.Module) -> N
     # Create mapper from state dict
     mapper = WeightMapper.from_state_dict(state_dict, target)
 
-    # Both source and target now include parameters and buffers (18 total)
-    assert len(mapper.source_params) == 18
-    assert len(mapper.target_params) == 18
+    # Buffer exclusion leaves only trainable parameters in each model.
+    assert len(mapper.source_params) == 12
+    assert len(mapper.target_params) == 12
 
     # Should be able to create mapping
     result = mapper.suggest_mapping()
 
-    mapping = result.get_mapping()
+    mapping = result.mapping
 
-    unmatched = result.get_unmatched()
     assert len(mapping) > 0
 
     # Source module should be None when created from state dict
@@ -315,13 +274,12 @@ def test_from_state_dict_nested(simple_model: nn.Module, renamed_model: nn.Modul
 
     result = mapper.suggest_mapping()
 
-    mapping = result.get_mapping()
+    mapping = result.mapping
 
-    unmatched = result.get_unmatched()
     assert len(mapping) > 0
 
 
-def test_from_state_dict(tmp_path: Path, simple_model: nn.Module, renamed_model: nn.Module) -> None:
+def test_from_state_dict_checkpoint_data(tmp_path: Path, simple_model: nn.Module, renamed_model: nn.Module) -> None:
     """Test creating WeightMapper from state dict using from_state_dict method."""
     # Create a model
     source = simple_model
@@ -353,9 +311,8 @@ def test_from_state_dict(tmp_path: Path, simple_model: nn.Module, renamed_model:
     # Should be able to create mapping
     result = mapper.suggest_mapping()
 
-    mapping = result.get_mapping()
+    mapping = result.mapping
 
-    unmatched = result.get_unmatched()
     assert len(mapping) > 0
 
     # Source module should be None when created from checkpoint
@@ -387,9 +344,8 @@ def test_from_state_dict_simple(tmp_path: Path, simple_model: nn.Module, renamed
     # Should be able to create mapping
     result = mapper.suggest_mapping()
 
-    mapping = result.get_mapping()
+    mapping = result.mapping
 
-    unmatched = result.get_unmatched()
     assert len(mapping) > 0
 
 
@@ -409,15 +365,12 @@ def test_different_model_configurations(simple_model_class: nn.Module, renamed_m
     # Should still find some matches for compatible layers
     result = mapper.suggest_mapping(threshold=0.5)
 
-    mapping = result.get_mapping()
+    mapping = result.mapping
 
-    unmatched = result.get_unmatched()
+    unmatched = result.unmatched
     assert len(mapping) > 0
-
-    # Verify unmatched parameters are detected
-    unmatched = mapper.get_unmatched()
-    assert len(unmatched["source"]) > 0  # Source has extra layers
-    assert len(unmatched["target"]) >= 0  # Target may have unmatched params
+    assert unmatched
+    assert result.unmatched_params
 
 
 def test_execution_order_tracking(simple_model: nn.Module, renamed_model: nn.Module) -> None:
@@ -449,11 +402,9 @@ def test_execution_order_improves_matching_scores(simple_model: nn.Module, renam
 
     # Generate mappings
     result_no_order = mapper_no_order.suggest_mapping(threshold=0.5)
-    mapping_no_order = result_no_order.get_mapping()
-    unmatched_no_order = result_no_order.get_unmatched()
+    mapping_no_order = result_no_order.mapping
     result_with_order = mapper_with_order.suggest_mapping(threshold=0.5)
-    mapping_with_order = result_with_order.get_mapping()
-    unmatched_with_order = result_with_order.get_unmatched()
+    mapping_with_order = result_with_order.mapping
 
     # Both should find the same number of mappings (same architectures)
     assert len(mapping_no_order) == len(mapping_with_order)
@@ -461,10 +412,8 @@ def test_execution_order_improves_matching_scores(simple_model: nn.Module, renam
     # Get scores for comparison
     result_no_order_scores = mapper_no_order.suggest_mapping()
     scores_no_order = result_no_order_scores.get_mapping_with_scores()
-    unmatched_scores_no = result_no_order_scores.get_unmatched()
     result_with_order_scores = mapper_with_order.suggest_mapping()
     scores_with_order = result_with_order_scores.get_mapping_with_scores()
-    unmatched_scores_with = result_with_order_scores.get_unmatched()
 
     # Convert to dicts for easier comparison
     score_dict_no_order = {src: score for src, (_, score) in scores_no_order.items()}
@@ -550,17 +499,14 @@ def test_execution_order_with_complex_architectures(
     mapper = WeightMapper(source, target, dummy_input=dummy_input)
     result = mapper.suggest_mapping(threshold=0.5)
 
-    mapping = result.get_mapping()
-
-    unmatched = result.get_unmatched()
+    mapping = result.mapping
 
     # Should find good matches even with larger architectures
     assert len(mapping) > 15, "Should find many matches in larger identical architectures"
 
     # Get scores to verify quality
     scores = result.get_mapping_with_scores()
-    unmatched_scores = result.get_unmatched()
-    avg_score = sum(score for _, (_, score) in scores.items()) / len(scores)
+    assert scores
 
 
 def test_mapping_preserves_source_order(simple_model: nn.Module, renamed_model: nn.Module) -> None:
@@ -568,9 +514,7 @@ def test_mapping_preserves_source_order(simple_model: nn.Module, renamed_model: 
     mapper = WeightMapper(simple_model, renamed_model)
     result = mapper.suggest_mapping()
 
-    mapping = result.get_mapping()
-
-    unmatched = result.get_unmatched()
+    mapping = result.mapping
 
     # Get the keys of both source_params and mapping
     source_keys = list(mapper.source_params.keys())
@@ -590,8 +534,6 @@ def test_mapping_with_scores_preserves_order(simple_model: nn.Module, renamed_mo
     result = mapper.suggest_mapping()
 
     mappings = result.get_mapping_with_scores()
-
-    unmatched = result.get_unmatched()
 
     # Get the keys
     source_keys = list(mapper.source_params.keys())
@@ -622,7 +564,7 @@ def test_individual_mapping_rejects_mismatched_parameter_types() -> None:
     target = SameShapeModule()
     mapper = WeightMapper(source, target)
 
-    mapping = mapper.suggest_mapping(threshold=0.0, validate_outputs=False).get_mapping()
+    mapping = mapper.suggest_mapping(threshold=0.0, validate_outputs=False).mapping
 
     assert mapping["weight"] == "weight"
     assert mapping["bias"] == "bias"
@@ -748,7 +690,7 @@ def test_shape_tolerance_rejects_different_element_counts() -> None:
 
     result = mapper.suggest_mapping(threshold=0.0, validate_outputs=False)
 
-    assert result.get_mapping() == {}
+    assert result.mapping == {}
 
 
 def test_greedy_strategy_applies_combined_score_threshold() -> None:

@@ -17,8 +17,10 @@ class _DummyLightningModule:
     ("kwargs", "match"),
     [
         ({"rank": 0}, "positive integer"),
+        ({"rank": 1.5}, "positive integer"),
         ({"alpha": float("inf")}, "finite non-negative"),
         ({"dropout": 1.5}, "between 0 and 1"),
+        ({"target_modules": [1]}, "non-empty strings"),
         ({"target_modules": ["["]}, "invalid target_modules"),
         ({"target_module_types": ["Unknown"]}, "unsupported target_module_types"),
     ],
