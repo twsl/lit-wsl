@@ -6,7 +6,6 @@ from pathlib import Path
 import re
 import time
 from typing import Any
-import warnings
 
 from lightning.pytorch.profilers import PyTorchProfiler
 from lightning.pytorch.utilities import rank_zero_only
@@ -73,8 +72,7 @@ class CombinedProfiler(PyTorchProfiler):
         line_sort: bool = False,
         line_rich: bool = False,
         line_config: str | Path | bool | None = None,
-        output_unit: float = 1e-6,
-        line_output_unit: float | None = None,
+        line_output_unit: float = 1e-6,
         stripzeros: bool = False,
         unwrap_decorated: bool = True,
         top_line_limit: int = 10,
@@ -82,10 +80,6 @@ class CombinedProfiler(PyTorchProfiler):
         line_stats_filename: str = "line_stats",
         log_metrics: bool = True,
         metric_prefix: str = "profiler",
-        output_dir: Path | str | None = None,
-        schedule_instance: Callable[..., Any] | None = None,
-        summary_sort_by: str | None = None,
-        summary_row_limit: int | None = None,
         **profiler_kwargs: Any,
     ):
         """Initialize combined operator and line profiling.
@@ -117,8 +111,7 @@ class CombinedProfiler(PyTorchProfiler):
             line_sort: Sort detailed line-profiler output.
             line_rich: Use rich line-profiler rendering when available.
             line_config: Optional line-profiler configuration path or boolean config mode.
-            output_unit: Timing unit in seconds for legacy-compatible line output.
-            line_output_unit: Explicit timing unit in seconds for line output.
+            line_output_unit: Timing unit in seconds for line output.
             stripzeros: Hide lines with zero hits.
             unwrap_decorated: Resolve decorators and TorchDynamo wrappers before registration.
             top_line_limit: Maximum expensive source lines appended to the summary.
@@ -126,35 +119,8 @@ class CombinedProfiler(PyTorchProfiler):
             line_stats_filename: Base filename for dumped line-profiler statistics.
             log_metrics: Log action durations and summary metrics to the Lightning logger.
             metric_prefix: Prefix for logged profiler metrics.
-            output_dir: Deprecated alias for dirpath.
-            schedule_instance: Deprecated alias for schedule.
-            summary_sort_by: Deprecated alias for sort_by_key.
-            summary_row_limit: Deprecated alias for row_limit.
             **profiler_kwargs: Additional arguments passed to torch.profiler.profile.
         """
-        if schedule_instance is not None:
-            if schedule is not None:
-                raise ValueError("Provide either schedule or schedule_instance, not both")
-            warnings.warn("schedule_instance is deprecated; use schedule", DeprecationWarning, stacklevel=2)
-            schedule = schedule_instance
-
-        if output_dir is not None:
-            if dirpath is not None:
-                raise ValueError("Provide either dirpath or output_dir, not both")
-            warnings.warn("output_dir is deprecated; use dirpath", DeprecationWarning, stacklevel=2)
-            dirpath = output_dir
-
-        if summary_sort_by is not None:
-            warnings.warn("summary_sort_by is deprecated; use sort_by_key", DeprecationWarning, stacklevel=2)
-            sort_by_key = summary_sort_by
-
-        if summary_row_limit is not None:
-            warnings.warn("summary_row_limit is deprecated; use row_limit", DeprecationWarning, stacklevel=2)
-            row_limit = summary_row_limit
-
-        if line_output_unit is not None:
-            output_unit = line_output_unit
-
         if activities is None:
             activities = [ProfilerActivity.CPU]
             if torch.cuda.is_available():
@@ -188,7 +154,7 @@ class CombinedProfiler(PyTorchProfiler):
         )
 
         self.logger = logging.getLogger(__name__)
-        self.output_unit = output_unit
+        self.output_unit = line_output_unit
         self.stripzeros = stripzeros
         self.unwrap_decorated = unwrap_decorated
         self.print_summary = print_summary
