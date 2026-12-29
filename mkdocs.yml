@@ -1,4 +1,6 @@
 site_name: lit-wsl
+exclude_docs: |
+  notebooks/intro_notebook.md
 repo_url: https://github.com/twsl/lit-wsl
 repo_name: twsl/lit-wsl
 edit_uri: edit/main/docs/
@@ -6,8 +8,33 @@ copyright: Copyright &copy; 2025 twsl
 
 nav:
   - Home: index.md
+  - Features:
+      - Overview: features/index.md
+      - Foundations:
+          - Base Lightning Module: features/base_lightning_module.md
+          - Transforms and Augmentations: features/transforms_and_augmentations.md
+          - Data Modules and Loaders: features/data_modules_and_loaders.md
+          - Tensor and Vision Types: features/tensor_and_vision_types.md
+          - Pretrained Weights: features/pretrained_weights.md
+      - Training Workflows:
+          - Pretraining: features/pretraining.md
+          - Distillation: features/distillation.md
+          - Staged Fine-tuning: features/staged_finetuning.md
+          - LoRA Fine-tuning: features/lora_finetuning.md
+          - Quantization Aware Training: features/quantization_aware_training.md
+      - Observability and Testing:
+          - Combined Profiler: features/combined_profiler.md
+          - GPU Stats Monitor: features/gpu_stats_monitor.md
+          - Model Tester: features/model_tester.md
+      - Weights and Model Inspection:
+          - Weight Mapper: features/weight_mapper.md
+          - Weight Mapping CLI: features/weight_mapping_cli.md
+          - Weight Renamer: features/weight_renamer.md
+          - Intermediate Layer Getter: features/intermediate_layer_getter.md
   - API: $api/lit_wsl.***
-  - Examples: notebooks/index.md
+  - Examples:
+      - Overview: notebooks/index.md
+      - Introductory Notebook: notebooks/intro_notebook.ipynb
 
 theme:
   name: material
@@ -72,19 +99,25 @@ extra:
 plugins:
   - search
   - mkdocs-jupyter
-  - mkapi
-  - awesome-nav
+  - mkapi:
+      exclude:
+        - lit_wsl.callbacks
+        - lit_wsl.data.frame
+        - lit_wsl.data.vision
+        - lit_wsl.testing
+        - lit_wsl.testing.lightning_tester
   - tags
   - git-authors
   - git-revision-date-localized:
       enable_creation_date: false
+      fallback_to_build_date: true
+      strict: false
       type: iso_datetime
 
 markdown_extensions:
   # Python Markdown
   - abbr
   - admonition
-  - github-callouts
   - attr_list
   - def_list
   - footnotes
@@ -99,9 +132,6 @@ markdown_extensions:
       smart_enable: all
   - pymdownx.caret
   - pymdownx.details
-  - pymdownx.emoji:
-      emoji_index: !!python/name:material.extensions.emoji.twemoji
-      emoji_generator: !!python/name:material.extensions.emoji.to_svg
   - pymdownx.highlight
   - pymdownx.inlinehilite
   - pymdownx.keys
@@ -115,4 +145,4 @@ markdown_extensions:
       custom_checkbox: true
   - pymdownx.tilde
   - pymdownx.snippets:
-      base_path: !relative $config_dir/ # Relative to the root directory ($config_dir is where mkdocs.yml is located)
+      base_path: .
