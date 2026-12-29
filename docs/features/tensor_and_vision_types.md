@@ -68,8 +68,7 @@ uv add "lit-wsl[vision]"
 import torch
 from torchvision import tv_tensors as tvt
 
-from lit_wsl.data.frame import Frame, FrameBatch
-from lit_wsl.data.vision import Label
+from lit_wsl.data.vision import Frame, FrameBatch, Label
 
 
 frame = Frame(

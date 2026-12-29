@@ -57,11 +57,11 @@ settings = QuantizationSettings(
 
 ## Model requirements
 
-The Lightning module must expose `.model` as a `torch.nn.Module`. Only `torch.nn.Linear` modules are currently selected for quantization by the callback. Models with `fuse_model()` can be fused before preparation when `apply_fuse_model=True`.
+The Lightning module must expose `.model` as a `torch.nn.Module`. Only `torch.nn.Linear` modules are currently selected for quantization by the callback. The callback raises `ValueError` before preparation when no Linear module remains after applying `modules_to_not_convert`; it does not silently run a no-op QAT phase. Models with `fuse_model()` can be fused before preparation when `apply_fuse_model=True`.
 
 ## Supported configuration discovery
 
-Use the torchao compatibility helpers to discover supported configurations:
+Use the torchao configuration helpers to discover supported configurations:
 
 ```python
 from lit_wsl.utils.torchao import (
@@ -75,4 +75,4 @@ print(get_available_torchao_quantization_configs())
 
 ## Source
 
-[QuantizationAwareTrainingCallback source](../../src/lit_wsl/callbacks/quantization.py)
+[QuantizationAwareTrainingCallback source](https://github.com/twsl/lit-wsl/blob/main/src/lit_wsl/callbacks/quantization.py)

@@ -50,4 +50,4 @@ NVIDIA-visible device IDs are mapped to selected logical CUDA device IDs. Logged
 
 ## Source
 
-[NvidiaGPUStatsMonitor source](../../src/lit_wsl/callbacks/gpu_monitoring.py)
+[NvidiaGPUStatsMonitor source](https://github.com/twsl/lit-wsl/blob/main/src/lit_wsl/callbacks/gpu_monitoring.py)
