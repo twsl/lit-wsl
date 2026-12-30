@@ -5,7 +5,6 @@ from torch.nn import functional
 from lit_wsl.distillation.adapters import ChannelProjectionAdapter
 from lit_wsl.distillation.algorithms import StandardDistillationAlgorithm
 from lit_wsl.distillation.distillation_batch import DistillationBatch
-from lit_wsl.distillation.features import FeatureRef
 from lit_wsl.distillation.losses.callable_distillation_loss import CallableDistillationLoss
 from lit_wsl.distillation.losses.composite_distillation_loss import CompositeDistillationLoss
 from lit_wsl.distillation.losses.feature_mse_loss import FeatureMSELoss
@@ -14,6 +13,7 @@ from lit_wsl.distillation.losses.temperature_kd_loss import TemperatureKDLoss
 from lit_wsl.distillation.losses.weighted_distillation_loss import WeightedDistillationLoss
 from lit_wsl.distillation.model_invocation import ModelInvocation
 from lit_wsl.distillation.policies import FrozenTeacherPolicy
+from lit_wsl.utils import FeatureRef
 
 
 class Teacher(nn.Module):

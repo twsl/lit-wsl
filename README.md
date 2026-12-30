@@ -19,7 +19,7 @@ My personal library of reusable Pytorch Lightning components
 
 ## Features
 
-- [IntermediateLayerGetter](./docs/features/intermediate_layer_getter.md) ([src](./src/lit_wsl/models/intermediate_layer_getter.py))
+- [FeatureCapture](./docs/features/feature_capture.md) ([src](./src/lit_wsl/utils/feature_capture.py))
 - [WeightRenamer](./docs/features/weight_renamer.md) ([src](./src/lit_wsl/models/weight_renamer.py))
 - [LoRAFinetuning](./docs/features/lora_finetuning.md) ([src](./src/lit_wsl/callbacks/finetuning/lora.py))
 - [NvidiaGPUStatsMonitor](./docs/features/gpu_stats_monitor.md) ([src](./src/lit_wsl/callbacks/gpu_monitoring.py))

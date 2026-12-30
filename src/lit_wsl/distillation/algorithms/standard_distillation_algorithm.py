@@ -8,9 +8,9 @@ from lit_wsl.distillation.algorithms.distillation_algorithm import DistillationA
 from lit_wsl.distillation.distillation_batch import DistillationBatch
 from lit_wsl.distillation.distillation_context import DistillationContext
 from lit_wsl.distillation.distillation_result import DistillationResult
-from lit_wsl.distillation.features import FeatureCapture, FeatureRef
 from lit_wsl.distillation.losses.composite_distillation_loss import CompositeDistillationLoss
 from lit_wsl.distillation.policies import TeacherPolicy
+from lit_wsl.utils import FeatureCapture, FeatureRef
 
 
 class StandardDistillationAlgorithm(DistillationAlgorithm):
@@ -58,8 +58,8 @@ class StandardDistillationAlgorithm(DistillationAlgorithm):
         """Capture paired outputs and return the combined distillation objective."""
         teacher_policy.set_mode(teacher)
         with teacher_policy.forward_context():
-            teacher_features, raw_teacher_output = self.teacher_capture(teacher, batch.teacher)
-        student_features, raw_student_output = self.student_capture(student, batch.student)
+            teacher_features, raw_teacher_output = self.teacher_capture.invoke(teacher, batch.teacher)
+        student_features, raw_student_output = self.student_capture.invoke(student, batch.student)
 
         teacher_output = (
             self.teacher_output_adapter(raw_teacher_output)

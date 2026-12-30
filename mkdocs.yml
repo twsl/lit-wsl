@@ -30,7 +30,7 @@ nav:
           - Weight Mapper: features/weight_mapper.md
           - Weight Mapping CLI: features/weight_mapping_cli.md
           - Weight Renamer: features/weight_renamer.md
-          - Intermediate Layer Getter: features/intermediate_layer_getter.md
+          - Feature Capture: features/feature_capture.md
   - API: $api/lit_wsl.***
   - Examples:
       - Overview: notebooks/index.md

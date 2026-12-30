@@ -37,7 +37,7 @@ lit-wsl provides reusable Lightning components for model structure, training wor
 | [Weight Mapper](weight_mapper.md) | A source checkpoint and target architecture use different parameter names or shapes. |
 | [Weight Mapping CLI](weight_mapping_cli.md) | Mapping hierarchies and candidates should be inspected without writing application code. |
 | [Weight Renamer](weight_renamer.md) | Checkpoint keys need explicit rename, prefix replacement, or removal. |
-| [Intermediate Layer Getter](intermediate_layer_getter.md) | A PyTorch forward pass should expose selected intermediate module outputs. |
+| [Feature Capture](feature_capture.md) | A PyTorch forward pass should expose selected intermediate or final module outputs. |
 
 ## Find the API
 
