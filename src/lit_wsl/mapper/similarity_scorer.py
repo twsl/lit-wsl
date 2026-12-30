@@ -1,3 +1,5 @@
+from difflib import SequenceMatcher
+from functools import lru_cache
 from typing import Any, Literal, NamedTuple
 
 from lit_wsl.mapper.parameter_group import ParameterGroup
@@ -414,8 +416,9 @@ class SimilarityScorer:
         return total_score / num_params if num_params > 0 else 0.0
 
     @staticmethod
+    @lru_cache(maxsize=8192)
     def _levenshtein_distance(s1: str, s2: str) -> int:
-        """Compute Levenshtein edit distance between two strings.
+        """Compute exact Levenshtein distance via Myers' bit-parallel algorithm.
 
         Args:
             s1: First string
@@ -424,26 +427,57 @@ class SimilarityScorer:
         Returns:
             Edit distance
         """
+        if s1 == s2:
+            return 0
         if len(s1) < len(s2):
-            return SimilarityScorer._levenshtein_distance(s2, s1)
-
-        if len(s2) == 0:
+            s1, s2 = s2, s1
+        n = len(s2)
+        if n == 0:
             return len(s1)
 
-        previous_row = range(len(s2) + 1)
-        for i, c1 in enumerate(s1):
-            current_row = [i + 1]
-            for j, c2 in enumerate(s2):
-                # Cost of insertions, deletions, or substitutions
-                insertions = previous_row[j + 1] + 1
-                deletions = current_row[j] + 1
-                substitutions = previous_row[j] + (c1 != c2)
-                current_row.append(min(insertions, deletions, substitutions))
-            previous_row = current_row
+        start = 0
+        while start < n and s1[start] == s2[start]:
+            start += 1
+        end1, end2 = len(s1), n
+        while end2 > start and s1[end1 - 1] == s2[end2 - 1]:
+            end1 -= 1
+            end2 -= 1
 
-        return previous_row[-1]
+        s1 = s1[start:end1]
+        s2 = s2[start:end2]
+        m, n = len(s1), len(s2)
+        if n == 0:
+            return m
+
+        peq: dict[str, int] = {}
+        for i, ch in enumerate(s1):
+            peq[ch] = peq.get(ch, 0) | (1 << i)
+
+        mask = (1 << m) - 1
+        high_bit = 1 << (m - 1)
+        pv = mask
+        mv = 0
+        score = m
+
+        for ch in s2:
+            eq = peq.get(ch, 0)
+            xv = eq | mv
+            xh = (((eq & pv) + pv) ^ pv) | eq
+            ph = mv | (~(xh | pv) & mask)
+            mh = pv & xh
+            if ph & high_bit:
+                score += 1
+            elif mh & high_bit:
+                score -= 1
+            ph = ((ph << 1) | 1) & mask
+            mh = (mh << 1) & mask
+            pv = mh | (~(xv | ph) & mask)
+            mv = ph & xv
+
+        return score
 
     @staticmethod
+    @lru_cache(maxsize=8192)
     def _longest_common_substring_length(s1: str, s2: str) -> int:
         """Find the length of the longest common substring.
 
@@ -454,16 +488,8 @@ class SimilarityScorer:
         Returns:
             Length of longest common substring
         """
-        m, n = len(s1), len(s2)
-        max_len = 0
-
-        # Create a table to store lengths of longest common suffixes
-        dp = [[0] * (n + 1) for _ in range(m + 1)]
-
-        for i in range(1, m + 1):
-            for j in range(1, n + 1):
-                if s1[i - 1] == s2[j - 1]:
-                    dp[i][j] = dp[i - 1][j - 1] + 1
-                    max_len = max(max_len, dp[i][j])
-
-        return max_len
+        if not s1 or not s2:
+            return 0
+        if s1 == s2:
+            return len(s1)
+        return SequenceMatcher(None, s1, s2, autojunk=False).find_longest_match(0, len(s1), 0, len(s2)).size
