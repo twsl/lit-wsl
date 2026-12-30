@@ -75,7 +75,7 @@ class LoRAEmbedding(BaseLoRAModule[nn.Embedding]):
         nn.init.zeros_(self.out_proj)
 
     def forward(self, x: Tensor) -> Tensor:
-        """Compute low-rank embedding delta.
+        """Compute low-rank embedding delta without materializing the full vocab matrix.
 
         Args:
             x: Index tensor (same shape expected by the base Embedding).
@@ -83,7 +83,7 @@ class LoRAEmbedding(BaseLoRAModule[nn.Embedding]):
         Returns:
             Additive LoRA contribution (before scaling).
         """
-        return F.embedding(x, self.weight, sparse=self.sparse)
+        return F.embedding(x, self.in_proj, sparse=self.sparse) @ self.out_proj
 
     @torch.no_grad()
     def merge(
@@ -102,7 +102,7 @@ class LoRAEmbedding(BaseLoRAModule[nn.Embedding]):
         Returns:
             Embedding with LoRA contribution folded in.
         """
-        lora_weight = torch.einsum("i r, r o -> i o", self.in_proj, self.out_proj)
+        lora_weight = self.in_proj @ self.out_proj
 
         if inplace:
             module.weight.data.add_(lora_weight, alpha=scale)
@@ -119,7 +119,7 @@ class LoRAEmbedding(BaseLoRAModule[nn.Embedding]):
         Returns:
             The effective weight contribution of this adapter.
         """
-        return torch.einsum("i r, r o -> i o", self.in_proj, self.out_proj)
+        return self.in_proj @ self.out_proj
 
     def __repr__(self) -> str:
         """Return a concise string representation of this adapter."""

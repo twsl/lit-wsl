@@ -75,6 +75,10 @@ class LoRA[ModuleType: nn.Module](nn.Module):
         self.rank = rank
         self.scale: float = alpha / rank if rank > 0 else 1.0
         self._enabled = enabled and lora_module is not None
+        lora_forward = getattr(lora_module, "lora_forward", None) if lora_module is not None else None
+        self._lora_forward: Callable[..., Tensor] | None = (
+            cast(Callable[..., Tensor], lora_forward) if callable(lora_forward) else None
+        )
         self._base_requires_grad = {name: param.requires_grad for name, param in self.module.named_parameters()}
 
         if freeze_base:
@@ -108,17 +112,15 @@ class LoRA[ModuleType: nn.Module](nn.Module):
             Base output, optionally augmented by the LoRA delta.
         """
         # Custom forward path (e.g. MultiheadAttention)
-        if self._enabled and self.lora_module is not None:
-            lora_forward = getattr(self.lora_module, "lora_forward", None)
-            if callable(lora_forward):
-                return cast(Callable[..., Tensor], lora_forward)(
-                    self.module,
-                    self.scale,
-                    self.training,
-                    x,
-                    *args,
-                    **kwargs,
-                )
+        if self._enabled and self._lora_forward is not None:
+            return self._lora_forward(
+                self.module,
+                self.scale,
+                self.training,
+                x,
+                *args,
+                **kwargs,
+            )
 
         # Standard additive path
         base_forward = cast(Callable[..., Tensor], self.module)

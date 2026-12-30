@@ -105,17 +105,17 @@ class LoRAMultiheadAttention(BaseLoRAModule[nn.MultiheadAttention]):
     @property
     def q_proj_weight(self) -> Tensor:
         """Materialize the low-rank Q projection weight."""
-        return torch.einsum("o r, r i -> o i", self.q_out.weight, self.q_in.weight)
+        return self.q_out.weight @ self.q_in.weight
 
     @property
     def k_proj_weight(self) -> Tensor:
         """Materialize the low-rank K projection weight."""
-        return torch.einsum("o r, r i -> o i", self.k_out.weight, self.k_in.weight)
+        return self.k_out.weight @ self.k_in.weight
 
     @property
     def v_proj_weight(self) -> Tensor:
         """Materialize the low-rank V projection weight."""
-        return torch.einsum("o r, r i -> o i", self.v_out.weight, self.v_in.weight)
+        return self.v_out.weight @ self.v_in.weight
 
     @property
     def in_proj_weight(self) -> Tensor | None:
@@ -130,7 +130,7 @@ class LoRAMultiheadAttention(BaseLoRAModule[nn.MultiheadAttention]):
     @property
     def out_proj_weight(self) -> Tensor:
         """Low-rank output projection weight."""
-        return torch.einsum("o r, r i -> o i", self.o_out.weight, self.o_in.weight)
+        return self.o_out.weight @ self.o_in.weight
 
     @property
     def out_proj_bias(self) -> Tensor | None:
@@ -191,6 +191,59 @@ class LoRAMultiheadAttention(BaseLoRAModule[nn.MultiheadAttention]):
             key = query
         if value is None:
             value = key
+
+        # Fast path: project activations with low-rank deltas and use fused SDPA
+        # without materializing full (embed_dim, embed_dim) LoRA weight matrices.
+        if (
+            not need_weights
+            and module.bias_k is None
+            and module.bias_v is None
+            and not module.add_zero_attn
+            and key_padding_mask is None
+            and attn_mask is None
+            and query.dim() == 3
+        ):
+            q_in = query if module.batch_first else query.transpose(0, 1)
+            k_in = key if module.batch_first else key.transpose(0, 1)
+            v_in = value if module.batch_first else value.transpose(0, 1)
+
+            use_separate = not module._qkv_same_embed_dim
+            if use_separate:
+                b_q, b_k, b_v = (None, None, None) if module.in_proj_bias is None else module.in_proj_bias.chunk(3)
+                q = f.linear(q_in, module.q_proj_weight, b_q) + scale * self.q_out(self.q_in(q_in))
+                k = f.linear(k_in, module.k_proj_weight, b_k) + scale * self.k_out(self.k_in(k_in))
+                v = f.linear(v_in, module.v_proj_weight, b_v) + scale * self.v_out(self.v_in(v_in))
+            elif q_in is k_in and k_in is v_in:
+                q_base, k_base, v_base = f.linear(q_in, module.in_proj_weight, module.in_proj_bias).chunk(3, dim=-1)
+                q = q_base + scale * self.q_out(self.q_in(q_in))
+                k = k_base + scale * self.k_out(self.k_in(k_in))
+                v = v_base + scale * self.v_out(self.v_in(v_in))
+            else:
+                w_q, w_k, w_v = module.in_proj_weight.chunk(3, dim=0)
+                b_q, b_k, b_v = (None, None, None) if module.in_proj_bias is None else module.in_proj_bias.chunk(3)
+                q = f.linear(q_in, w_q, b_q) + scale * self.q_out(self.q_in(q_in))
+                k = f.linear(k_in, w_k, b_k) + scale * self.k_out(self.k_in(k_in))
+                v = f.linear(v_in, w_v, b_v) + scale * self.v_out(self.v_in(v_in))
+
+            batch_size, tgt_len, embed_dim = q.shape
+            src_len = k.shape[1]
+            head_dim = embed_dim // module.num_heads
+            q = q.view(batch_size, tgt_len, module.num_heads, head_dim).transpose(1, 2)
+            k = k.view(batch_size, src_len, module.num_heads, head_dim).transpose(1, 2)
+            v = v.view(batch_size, src_len, module.num_heads, head_dim).transpose(1, 2)
+
+            attn_out = f.scaled_dot_product_attention(
+                q,
+                k,
+                v,
+                dropout_p=module.dropout if training else 0.0,
+                is_causal=is_causal,
+            )
+            attn_out = attn_out.transpose(1, 2).contiguous().view(batch_size, tgt_len, embed_dim)
+            attn_out = module.out_proj(attn_out) + scale * self.o_out(self.o_in(attn_out))
+            if not module.batch_first:
+                attn_out = attn_out.transpose(0, 1)
+            return attn_out, None
 
         # Mirror nn.MultiheadAttention.forward for batch-first inputs.
         if module.batch_first:
