@@ -129,3 +129,28 @@ def test_dummy_datamodule_defaults_to_stateful_loader() -> None:
     )
 
     assert isinstance(data_module.train_dataloader(), StatefulDataLoader)
+
+
+def test_datamodule_lazily_creates_stage_datasets() -> None:
+    requested: list[Stage] = []
+
+    def make_dataset(stage: Stage) -> DummyDataset:
+        requested.append(stage)
+        return DummyDataset(stage, (2,), num_samples=4)
+
+    data_module = DummyDataModule(get_dataset=make_dataset)
+    assert requested == []
+
+    _ = data_module.train_dataloader()
+    assert requested == [Stage.Training]
+
+
+def test_dataloader_factory_enables_persistent_workers_and_prefetch_for_multiworker() -> None:
+    dataset = NestedDataset()
+    loader = create_torch_dataloader(
+        dataset,
+        DataLoaderConfig(batch_size=2, num_workers=2, prefetch_factor=3),
+    )
+
+    assert loader.persistent_workers is True
+    assert loader.prefetch_factor == 3
