@@ -274,3 +274,27 @@ def test_adapter_parameters_match_base_device_and_dtype() -> None:
 
     assert adapter.in_proj.dtype == base.weight.dtype
     assert adapter.in_proj.device == base.weight.device
+
+
+@pytest.mark.parametrize("batch_first", [True, False])
+@pytest.mark.parametrize("cross_attention", [False, True])
+def test_mha_sdpa_fast_path_matches_merged_output(batch_first: bool, cross_attention: bool) -> None:
+    base = nn.MultiheadAttention(8, 2, batch_first=batch_first)
+    adapter = LoRAMultiheadAttention(8, 2, rank=2)
+    with torch.no_grad():
+        adapter.q_out.weight.normal_(0.0, 0.1)
+        adapter.k_out.weight.normal_(0.0, 0.1)
+        adapter.v_out.weight.normal_(0.0, 0.1)
+        adapter.o_out.weight.normal_(0.0, 0.1)
+    wrapper = LoRA(base, adapter, alpha=4.0, rank=2)
+    query = torch.randn(3, 5, 8) if batch_first else torch.randn(5, 3, 8)
+    key = (torch.randn(3, 4, 8) if batch_first else torch.randn(4, 3, 8)) if cross_attention else query
+    value = (torch.randn(3, 4, 8) if batch_first else torch.randn(4, 3, 8)) if cross_attention else query
+
+    live, live_weights = wrapper(query, key, value, need_weights=False)
+    merged = wrapper.merge_lora(inplace=False)
+    merged_output, merged_weights = merged(query, key, value, need_weights=False)
+
+    assert live_weights is None
+    assert merged_weights is None
+    assert torch.allclose(live, merged_output, atol=1e-5, rtol=1e-5)
