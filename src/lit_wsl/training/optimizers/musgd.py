@@ -85,41 +85,80 @@ class MuSGD(Optimizer):
             mu_momentum = group["mu_momentum"]
             eps = group["eps"]
 
+            buckets: dict[tuple[torch.device, torch.dtype], tuple[list[Tensor], list[Tensor]]] = {}
             for parameter in group["params"]:
-                if parameter.grad is None:
-                    continue
-
                 gradient = parameter.grad
+                if gradient is None:
+                    continue
                 if gradient.is_sparse:
                     raise RuntimeError("MuSGD does not support sparse gradients")
 
-                update = gradient
-                if weight_decay != 0:
-                    update = update.add(parameter, alpha=weight_decay)
+                bucket_key = (parameter.device, parameter.dtype)
+                bucket = buckets.get(bucket_key)
+                if bucket is None:
+                    buckets[bucket_key] = ([parameter], [gradient])
+                else:
+                    bucket[0].append(parameter)
+                    bucket[1].append(gradient)
 
-                state = self.state[parameter]
+            for params, grads in buckets.values():
+                updates: list[Tensor] = (
+                    list(torch._foreach_add(grads, params, alpha=weight_decay)) if weight_decay != 0 else list(grads)
+                )
 
                 if momentum != 0:
-                    momentum_buffer = state.get("momentum_buffer")
-                    if momentum_buffer is None:
-                        momentum_buffer = torch.clone(update).detach()
-                    else:
-                        momentum_buffer.mul_(momentum).add_(update, alpha=1 - dampening)
-                    state["momentum_buffer"] = momentum_buffer
-                    update = update.add(momentum_buffer, alpha=momentum) if nesterov else momentum_buffer
+                    all_mom_bufs: list[Tensor] = []
+                    existing_bufs: list[Tensor] = []
+                    existing_updates: list[Tensor] = []
+                    for param, update in zip(params, updates, strict=True):
+                        state = self.state[param]
+                        momentum_buffer = state.get("momentum_buffer")
+                        if momentum_buffer is None:
+                            momentum_buffer = torch.clone(update).detach()
+                            state["momentum_buffer"] = momentum_buffer
+                        else:
+                            existing_bufs.append(momentum_buffer)
+                            existing_updates.append(update)
+                        all_mom_bufs.append(momentum_buffer)
+
+                    if existing_bufs:
+                        torch._foreach_mul_(existing_bufs, momentum)
+                        torch._foreach_add_(existing_bufs, existing_updates, alpha=1.0 - dampening)
+
+                    updates = (
+                        list(torch._foreach_add(updates, all_mom_bufs, alpha=momentum)) if nesterov else all_mom_bufs
+                    )
 
                 if mu_lr > 0:
-                    mu_buffer = state.get("mu_buffer")
-                    squared = update.square()
-                    if mu_buffer is None:
-                        mu_buffer = torch.clone(squared).detach()
+                    squared = torch._foreach_mul(updates, updates)
+                    all_mu_bufs: list[Tensor] = []
+                    existing_mu_bufs: list[Tensor] = []
+                    existing_squared: list[Tensor] = []
+                    for param, sq in zip(params, squared, strict=True):
+                        state = self.state[param]
+                        mu_buffer = state.get("mu_buffer")
+                        if mu_buffer is None:
+                            mu_buffer = torch.clone(sq).detach()
+                            state["mu_buffer"] = mu_buffer
+                        else:
+                            existing_mu_bufs.append(mu_buffer)
+                            existing_squared.append(sq)
+                        all_mu_bufs.append(mu_buffer)
+
+                    if existing_mu_bufs:
+                        torch._foreach_mul_(existing_mu_bufs, mu_momentum)
+                        torch._foreach_add_(existing_mu_bufs, existing_squared, alpha=1.0 - mu_momentum)
+
+                    denom = list(torch._foreach_sqrt(all_mu_bufs))
+                    torch._foreach_add_(denom, eps)
+                    adaptive_updates = list(torch._foreach_div(updates, denom))
+                    if mu_lr == 1.0:
+                        updates = adaptive_updates
                     else:
-                        mu_buffer.mul_(mu_momentum).add_(squared, alpha=1.0 - mu_momentum)
-                    state["mu_buffer"] = mu_buffer
+                        blended = list(torch._foreach_mul(updates, 1.0 - mu_lr))
+                        torch._foreach_add_(blended, adaptive_updates, alpha=mu_lr)
+                        updates = blended
 
-                    adaptive_update = update / mu_buffer.sqrt().add_(eps)
-                    update = update.mul(1.0 - mu_lr).add(adaptive_update, alpha=mu_lr)
-
-                parameter.add_(update, alpha=-lr)
+                torch._foreach_add_(params, updates, alpha=-lr)
 
         return loss
