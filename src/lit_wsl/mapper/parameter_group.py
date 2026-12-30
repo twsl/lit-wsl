@@ -16,6 +16,12 @@ class ParameterGroup:
         self.module_path = module_path
         self.params = params
         self.param_types = set(params.keys())
+        self._core_param_types = frozenset(
+            param_type for param_type, param_info in params.items() if not param_info.is_statistical_buffer
+        )
+        self._trainable_param_types = frozenset(
+            param_type for param_type, param_info in params.items() if not param_info.is_buffer
+        )
 
         # Extract common metadata
         if params:
@@ -70,16 +76,8 @@ class ParameterGroup:
         Returns:
             True if trainable parameters are compatible, regardless of buffer differences
         """
-        # Get non-buffer parameter types from both groups
-        self_core_types = {
-            param_type for param_type, param_info in self.params.items() if not param_info.is_statistical_buffer
-        }
-        other_core_types = {
-            param_type for param_type, param_info in other.params.items() if not param_info.is_statistical_buffer
-        }
-
         # Must have at least some common core parameter types
-        common_core_types = self_core_types & other_core_types
+        common_core_types = self._core_param_types & other._core_param_types
         if not common_core_types:
             return False
 
@@ -113,10 +111,7 @@ class ParameterGroup:
             return self.is_compatible_with_excluding_buffers(other)
         elif buffer_mode == "exclude":
             # Even stricter: exclude ALL buffers
-            self_trainable = {ptype for ptype, pinfo in self.params.items() if not pinfo.is_buffer}
-            other_trainable = {ptype for ptype, pinfo in other.params.items() if not pinfo.is_buffer}
-
-            common = self_trainable & other_trainable
+            common = self._trainable_param_types & other._trainable_param_types
             if not common:
                 return False
 
