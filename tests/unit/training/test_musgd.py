@@ -84,3 +84,36 @@ def test_musgd_rejects_sparse_gradients() -> None:
 
     with pytest.raises(RuntimeError, match="sparse"):
         optimizer.step()
+
+
+def test_musgd_foreach_matches_reference_across_multiple_steps() -> None:
+    torch.manual_seed(0)
+    params = [nn.Parameter(torch.randn(4, 3)), nn.Parameter(torch.randn(5))]
+    ref_params = [nn.Parameter(p.detach().clone()) for p in params]
+    opt = MuSGD(params, lr=0.05, momentum=0.9, weight_decay=0.01, nesterov=True, mu_lr=0.2, mu_momentum=0.95, eps=1e-8)
+
+    mom_bufs: list[torch.Tensor | None] = [None, None]
+    mu_bufs: list[torch.Tensor | None] = [None, None]
+    for _ in range(3):
+        grads = [torch.randn_like(p) for p in params]
+        for p, g in zip(params, grads, strict=True):
+            p.grad = g.clone()
+        opt.step()
+
+        with torch.no_grad():
+            for idx, (rp, g) in enumerate(zip(ref_params, grads, strict=True)):
+                u = g.add(rp, alpha=0.01)
+                mb = mom_bufs[idx]
+                mb = u.clone() if mb is None else mb.mul(0.9).add(u)
+                mom_bufs[idx] = mb
+                u = u.add(mb, alpha=0.9)
+                sq = u.square()
+                mub = mu_bufs[idx]
+                mub = sq.clone() if mub is None else mub.mul(0.95).add(sq, alpha=0.05)
+                mu_bufs[idx] = mub
+                adapt = u / mub.sqrt().add(1e-8)
+                u = u.mul(0.8).add(adapt, alpha=0.2)
+                rp.add_(u, alpha=-0.05)
+
+    for p, rp in zip(params, ref_params, strict=True):
+        assert torch.allclose(p, rp, atol=1e-6, rtol=1e-6)
