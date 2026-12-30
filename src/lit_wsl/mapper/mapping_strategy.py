@@ -67,6 +67,47 @@ class MappingStrategy:
         self.hierarchy_analyzer = hierarchy_analyzer
         self.buffer_matching_mode = buffer_matching_mode
 
+    def _eligible_param_types(self, group: ParameterGroup) -> set[str] | frozenset[str]:
+        if self.buffer_matching_mode == "strict":
+            return group.param_types
+        if self.buffer_matching_mode == "lenient":
+            return group._core_param_types
+        return group._trainable_param_types
+
+    def _build_target_group_index(self, target_paths: list[str]) -> dict[tuple[str, tuple[int, ...], Any], list[int]]:
+        """Index target group positions by eligible (param_type, shape, dtype)."""
+        index: dict[tuple[str, tuple[int, ...], Any], list[int]] = {}
+        for target_idx, target_path in enumerate(target_paths):
+            target_group = self.target_groups[target_path]
+            for param_type in self._eligible_param_types(target_group):
+                param = target_group.params[param_type]
+                key = (param_type, param.shape, param.dtype)
+                bucket = index.get(key)
+                if bucket is None:
+                    index[key] = [target_idx]
+                else:
+                    bucket.append(target_idx)
+        return index
+
+    def _candidate_target_indices(
+        self,
+        source_group: ParameterGroup,
+        target_index: dict[tuple[str, tuple[int, ...], Any], list[int]],
+    ) -> list[int]:
+        """Return unique candidate target indices sharing at least one eligible param signature."""
+        eligible = self._eligible_param_types(source_group)
+        if not eligible:
+            return []
+        seen: set[int] = set()
+        candidates: list[int] = []
+        for param_type in eligible:
+            param = source_group.params[param_type]
+            for target_idx in target_index.get((param_type, param.shape, param.dtype), ()):
+                if target_idx not in seen:
+                    seen.add(target_idx)
+                    candidates.append(target_idx)
+        return candidates
+
     def suggest_group_mapping(
         self,
         threshold: float,
@@ -119,6 +160,9 @@ class MappingStrategy:
         # Sort source groups by depth (shallow first) and then by path
         # This ensures parent modules are matched before children
         sorted_source_paths = sorted(self.source_groups.keys(), key=lambda x: (x.count("."), x))
+        target_paths = list(self.target_groups.keys())
+        target_index = self._build_target_group_index(target_paths)
+        target_metadata_map = {path: self.hierarchy_analyzer.extract_hierarchy_metadata(path) for path in target_paths}
 
         for source_path in sorted_source_paths:
             source_group = self.source_groups[source_path]
@@ -126,9 +170,12 @@ class MappingStrategy:
 
             # PHASE 1: Filter by compatible param_types and shapes match
             scored_candidates = []
-            for target_path, target_group in self.target_groups.items():
+            for target_idx in self._candidate_target_indices(source_group, target_index):
+                target_path = target_paths[target_idx]
                 if target_path in used_targets:
                     continue
+
+                target_group = self.target_groups[target_path]
 
                 if not self.hierarchy_analyzer.are_modules_semantically_equivalent(source_path, target_path):
                     continue
@@ -155,7 +202,7 @@ class MappingStrategy:
                     continue
 
                 # PHASE 2: Compute scores
-                target_metadata = self.hierarchy_analyzer.extract_hierarchy_metadata(target_path)
+                target_metadata = target_metadata_map[target_path]
                 structure_score = self.hierarchy_analyzer.compute_hierarchy_structure_score(
                     source_metadata, target_metadata
                 )
@@ -291,7 +338,9 @@ class MappingStrategy:
         # Initialize with high cost (low similarity)
         import numpy as np
 
-        cost_matrix = np.ones((n_source, n_target)) * 1e6  # High cost for incompatible
+        cost_matrix = np.full((n_source, n_target), 1e6, dtype=np.float64)  # High cost for incompatible
+        target_index = self._build_target_group_index(target_paths)
+        target_metadata_map = {path: self.hierarchy_analyzer.extract_hierarchy_metadata(path) for path in target_paths}
 
         # Store metadata for each valid pairing
         pair_metadata: dict[tuple[int, int], PairMetadata] = {}
@@ -300,7 +349,8 @@ class MappingStrategy:
             source_group = self.source_groups[source_path]
             source_metadata = self.hierarchy_analyzer.extract_hierarchy_metadata(source_path)
 
-            for target_idx, target_path in enumerate(target_paths):
+            for target_idx in self._candidate_target_indices(source_group, target_index):
+                target_path = target_paths[target_idx]
                 target_group = self.target_groups[target_path]
 
                 if not self.hierarchy_analyzer.are_modules_semantically_equivalent(source_path, target_path):
@@ -324,7 +374,7 @@ class MappingStrategy:
                     continue
 
                 # Compute scores
-                target_metadata = self.hierarchy_analyzer.extract_hierarchy_metadata(target_path)
+                target_metadata = target_metadata_map[target_path]
                 structure_score = self.hierarchy_analyzer.compute_hierarchy_structure_score(
                     source_metadata, target_metadata
                 )
@@ -462,17 +512,41 @@ class MappingStrategy:
             List of ParameterMatchResult objects for all unmapped parameters
         """
         results = []
-        used_targets = set()
+        used_targets: set[str] = set()
 
         # Preserve source_params order
         sorted_source = [name for name in self.source_params if name in unmapped_source]
 
+        # Build lookup indices for unmapped targets to avoid O(N*M) full scans
+        targets_by_name_dtype: dict[tuple[str, Any], list[str]] = {}
+        targets_by_shape: dict[tuple[str, Any, tuple[int, ...]], list[str]] = {}
+        targets_by_numel: dict[tuple[str, Any, int], list[str]] = {}
+        for target_name in unmapped_target:
+            tinfo = self.target_params[target_name]
+            targets_by_name_dtype.setdefault((tinfo.param_name, tinfo.dtype), []).append(target_name)
+            targets_by_shape.setdefault((tinfo.param_name, tinfo.dtype, tinfo.shape), []).append(target_name)
+            targets_by_numel.setdefault((tinfo.param_name, tinfo.dtype, tinfo.numel), []).append(target_name)
+
+        allow_lenient_buffers = self.buffer_matching_mode == "lenient"
+        exact_shape_only = self.scorer.shape_tolerance == 0
+
         for source_name in sorted_source:
             source_info = self.source_params[source_name]
 
+            if allow_lenient_buffers and source_info.is_statistical_buffer:
+                candidate_names = targets_by_name_dtype.get((source_info.param_name, source_info.dtype), ())
+            elif exact_shape_only:
+                candidate_names = targets_by_shape.get(
+                    (source_info.param_name, source_info.dtype, source_info.shape), ()
+                )
+            else:
+                candidate_names = targets_by_numel.get(
+                    (source_info.param_name, source_info.dtype, source_info.numel), ()
+                )
+
             # Find candidates
             candidates = []
-            for target_name in unmapped_target:
+            for target_name in candidate_names:
                 if target_name in used_targets:
                     continue
 
@@ -481,11 +555,6 @@ class MappingStrategy:
                 if not self.hierarchy_analyzer.are_modules_semantically_equivalent(
                     source_info.module_path, target_info.module_path
                 ):
-                    continue
-
-                if source_info.param_name != target_info.param_name:
-                    continue
-                if source_info.dtype != target_info.dtype:
                     continue
 
                 # Compute individual parameter score (no hard hierarchical rejection)
