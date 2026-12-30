@@ -30,6 +30,7 @@ class BaseDataModule(LightningDataModule):
         loader_backend: Literal["torch", "stateful", "nodes"] = "stateful",
         snapshot_every_n_steps: int = 1,
         prefetch_factor: int | None = None,
+        persistent_workers: bool | None = None,
         node_method: Literal["thread", "process"] = "thread",
     ) -> None:
         super().__init__()
@@ -52,13 +53,14 @@ class BaseDataModule(LightningDataModule):
             batch_sampler=batch_sampler,
             snapshot_every_n_steps=snapshot_every_n_steps,
             prefetch_factor=prefetch_factor,
+            persistent_workers=persistent_workers,
             node_method=node_method,
         )
 
-        self._train_ds = get_dataset(Stage.Training)
-        self._val_ds = get_dataset(Stage.Validating)
-        self._test_ds = get_dataset(Stage.Testing)
-        self._predict_ds = get_dataset(Stage.Predicting)
+        self._train_ds: Dataset | None = None
+        self._val_ds: Dataset | None = None
+        self._test_ds: Dataset | None = None
+        self._predict_ds: Dataset | None = None
 
     def prepare_data(self) -> None:
         pass
@@ -67,19 +69,27 @@ class BaseDataModule(LightningDataModule):
         del stage
 
     @property
-    def train_dataset(self) -> Dataset | None:
+    def train_dataset(self) -> Dataset:
+        if self._train_ds is None:
+            self._train_ds = self.get_dataset(Stage.Training)
         return self._train_ds
 
     @property
-    def val_dataset(self) -> Dataset | None:
+    def val_dataset(self) -> Dataset:
+        if self._val_ds is None:
+            self._val_ds = self.get_dataset(Stage.Validating)
         return self._val_ds
 
     @property
-    def test_dataset(self) -> Dataset | None:
+    def test_dataset(self) -> Dataset:
+        if self._test_ds is None:
+            self._test_ds = self.get_dataset(Stage.Testing)
         return self._test_ds
 
     @property
-    def predict_dataset(self) -> Dataset | None:
+    def predict_dataset(self) -> Dataset:
+        if self._predict_ds is None:
+            self._predict_ds = self.get_dataset(Stage.Predicting)
         return self._predict_ds
 
     def get_dataloader(
@@ -111,16 +121,16 @@ class BaseDataModule(LightningDataModule):
         return create_stateful_dataloader(dataset, config)
 
     def train_dataloader(self) -> Any:
-        return self.get_dataloader(self._train_ds, stage=Stage.Training)
+        return self.get_dataloader(self.train_dataset, stage=Stage.Training)
 
     def val_dataloader(self) -> Any:
-        return self.get_dataloader(self._val_ds, stage=Stage.Validating)
+        return self.get_dataloader(self.val_dataset, stage=Stage.Validating)
 
     def test_dataloader(self) -> Any:
-        return self.get_dataloader(self._test_ds, stage=Stage.Testing)
+        return self.get_dataloader(self.test_dataset, stage=Stage.Testing)
 
     def predict_dataloader(self) -> Any:
-        return self.get_dataloader(self._predict_ds, stage=Stage.Predicting)
+        return self.get_dataloader(self.predict_dataset, stage=Stage.Predicting)
 
     def transfer_batch_to_device(self, batch: Any, device: Any, dataloader_idx: int = 0) -> Any:
         return move_batch_to_device(batch, device, dataloader_idx)

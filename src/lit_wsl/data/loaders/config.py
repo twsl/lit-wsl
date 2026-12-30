@@ -17,4 +17,5 @@ class DataLoaderConfig:
     batch_sampler: Sampler | Iterable | None = None
     snapshot_every_n_steps: int = 1
     prefetch_factor: int | None = None
+    persistent_workers: bool | None = None
     node_method: Literal["thread", "process"] = "thread"

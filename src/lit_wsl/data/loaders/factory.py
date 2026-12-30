@@ -21,6 +21,11 @@ def create_dataloader(
         "collate_fn": config.collate_fn,
     }
 
+    if config.num_workers > 0:
+        kwargs["persistent_workers"] = True if config.persistent_workers is None else config.persistent_workers
+        if config.prefetch_factor is not None:
+            kwargs["prefetch_factor"] = config.prefetch_factor
+
     if config.batch_sampler is not None:
         kwargs["batch_sampler"] = config.batch_sampler
     else:
