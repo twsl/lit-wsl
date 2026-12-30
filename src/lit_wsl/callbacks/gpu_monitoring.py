@@ -1,6 +1,7 @@
 """NVIDIA GPU metrics callback for Lightning training."""
 
 import csv
+import importlib
 import io
 import os
 import shutil
@@ -75,11 +76,15 @@ class NvidiaGPUStatsMonitor(Callback):
         """
         super().__init__()
 
-        if shutil.which("nvidia-smi") is None:
+        nvidia_smi = shutil.which("nvidia-smi")
+        if nvidia_smi is None:
             raise MisconfigurationException(
                 "Cannot use NvidiaGPUStatsMonitor callback because NVIDIA driver is not installed."
             )
 
+        self._nvidia_smi_path: str = nvidia_smi
+        self._nvml: Any = None
+        self._nvml_handles: list[Any] | None = None
         self._log_stats = AttributeDict(
             {
                 "memory_utilization": memory_utilization,
@@ -94,6 +99,10 @@ class NvidiaGPUStatsMonitor(Callback):
         self._gpu_ids: list[str] = []  # The unmasked real GPU IDs
         self._snap_intra_step_time: float | None = None
         self._snap_inter_step_time: float | None = None
+        self._batch_start_keys: list[tuple[str, str]] = self._get_gpu_stat_keys()
+        self._batch_end_keys: list[tuple[str, str]] = self._batch_start_keys + self._get_gpu_device_stat_keys()
+        self._batch_start_queries: list[str] = [k for k, _ in self._batch_start_keys]
+        self._batch_end_queries: list[str] = [k for k, _ in self._batch_end_keys]
 
     def setup(self, trainer: Trainer, pl_module: LightningModule, stage: str | None = None) -> None:
         """Resolve selected CUDA devices and verify callback prerequisites.
@@ -118,6 +127,25 @@ class NvidiaGPUStatsMonitor(Callback):
 
         self._device_ids = sorted(set(device_ids))
         self._gpu_ids = self._get_gpu_ids(self._device_ids)
+        self._init_nvml()
+
+    def _init_nvml(self) -> None:
+        """Initialize optional pynvml handles to avoid per-step nvidia-smi subprocess overhead."""
+        try:
+            pynvml = importlib.import_module("pynvml")
+
+            pynvml.nvmlInit()
+            handles = []
+            for gpu_id in self._gpu_ids:
+                if gpu_id.isdigit():
+                    handles.append(pynvml.nvmlDeviceGetHandleByIndex(int(gpu_id)))
+                else:
+                    handles.append(pynvml.nvmlDeviceGetHandleByUUID(gpu_id))
+            self._nvml = pynvml
+            self._nvml_handles = handles
+        except Exception:  # noqa: BLE001
+            self._nvml = None
+            self._nvml_handles = None
 
     def on_train_epoch_start(self, trainer: Trainer, pl_module: LightningModule) -> None:
         """Reset timing snapshots at the start of each training epoch.
@@ -140,18 +168,17 @@ class NvidiaGPUStatsMonitor(Callback):
             batch_idx: Zero-based index of the current training batch.
         """
         if self._log_stats.intra_step_time:
-            self._snap_intra_step_time = time.time()
+            self._snap_intra_step_time = time.perf_counter()
 
         if not trainer._logger_connector.should_update_logs:
             return
 
-        gpu_stat_keys = self._get_gpu_stat_keys()
-        gpu_stats = self._get_gpu_stats([k for k, _ in gpu_stat_keys])
-        logs = self._parse_gpu_stats(self._device_ids, gpu_stats, gpu_stat_keys)
+        gpu_stats = self._get_gpu_stats(self._batch_start_queries)
+        logs = self._parse_gpu_stats(self._device_ids, gpu_stats, self._batch_start_keys)
 
-        if self._log_stats.inter_step_time and self._snap_inter_step_time:
+        if self._log_stats.inter_step_time and self._snap_inter_step_time is not None:
             # First log at beginning of second step
-            logs["batch_time/inter_step (ms)"] = (time.time() - self._snap_inter_step_time) * 1000
+            logs["batch_time/inter_step (ms)"] = (time.perf_counter() - self._snap_inter_step_time) * 1000
 
         if trainer.logger is not None:
             trainer.logger.log_metrics(logs, step=trainer.global_step)
@@ -170,17 +197,16 @@ class NvidiaGPUStatsMonitor(Callback):
             batch_idx: Zero-based index of the current training batch.
         """
         if self._log_stats.inter_step_time:
-            self._snap_inter_step_time = time.time()
+            self._snap_inter_step_time = time.perf_counter()
 
         if not trainer._logger_connector.should_update_logs:
             return
 
-        gpu_stat_keys = self._get_gpu_stat_keys() + self._get_gpu_device_stat_keys()
-        gpu_stats = self._get_gpu_stats([k for k, _ in gpu_stat_keys])
-        logs = self._parse_gpu_stats(self._device_ids, gpu_stats, gpu_stat_keys)
+        gpu_stats = self._get_gpu_stats(self._batch_end_queries)
+        logs = self._parse_gpu_stats(self._device_ids, gpu_stats, self._batch_end_keys)
 
-        if self._log_stats.intra_step_time and self._snap_intra_step_time:
-            logs["batch_time/intra_step (ms)"] = (time.time() - self._snap_intra_step_time) * 1000
+        if self._log_stats.intra_step_time and self._snap_intra_step_time is not None:
+            logs["batch_time/intra_step (ms)"] = (time.perf_counter() - self._snap_intra_step_time) * 1000
 
         if trainer.logger is not None:
             trainer.logger.log_metrics(logs, step=trainer.global_step)
@@ -209,8 +235,43 @@ class NvidiaGPUStatsMonitor(Callback):
             gpu_ids.append(cuda_visible_devices[device_id])
         return gpu_ids
 
+    def _get_gpu_stats_nvml(self, queries: list[str]) -> list[list[float]] | None:
+        """Query GPU metrics directly via NVML C bindings when available."""
+        nvml = self._nvml
+        handles = self._nvml_handles
+        if nvml is None or not handles:
+            return None
+
+        need_util = "utilization.gpu" in queries or "utilization.memory" in queries
+        need_mem = "memory.used" in queries or "memory.free" in queries
+        rows: list[list[float]] = []
+        try:
+            for handle in handles:
+                util = nvml.nvmlDeviceGetUtilizationRates(handle) if need_util else None
+                mem = nvml.nvmlDeviceGetMemoryInfo(handle) if need_mem else None
+                row: list[float] = []
+                for query in queries:
+                    if query == "utilization.gpu" and util is not None:
+                        row.append(float(util.gpu))
+                    elif query == "utilization.memory" and util is not None:
+                        row.append(float(util.memory))
+                    elif query == "memory.used" and mem is not None:
+                        row.append(float(mem.used) / (1024 * 1024))
+                    elif query == "memory.free" and mem is not None:
+                        row.append(float(mem.free) / (1024 * 1024))
+                    elif query == "fan.speed":
+                        row.append(float(nvml.nvmlDeviceGetFanSpeed(handle)))
+                    elif query == "temperature.gpu":
+                        row.append(float(nvml.nvmlDeviceGetTemperature(handle, nvml.NVML_TEMPERATURE_GPU)))
+                    else:
+                        return None
+                rows.append(row)
+        except Exception:  # noqa: BLE001
+            return None
+        return rows
+
     def _get_gpu_stats(self, queries: list[str]) -> list[list[float]]:
-        """Run nvidia-smi and return numeric GPU metric rows.
+        """Query GPU metrics via NVML when available, falling back to nvidia-smi.
 
         Args:
             queries: nvidia-smi GPU query names to request.
@@ -226,12 +287,14 @@ class NvidiaGPUStatsMonitor(Callback):
         if not queries:
             return []
 
+        nvml_stats = self._get_gpu_stats_nvml(queries)
+        if nvml_stats is not None:
+            return nvml_stats
+
         gpu_query = ",".join(queries)
         output_format = "csv,nounits,noheader"
         gpu_ids = ",".join(self._gpu_ids)
-        nvidia_smi = shutil.which("nvidia-smi")
-        if nvidia_smi is None:
-            raise RuntimeError("nvidia-smi is not available")
+        nvidia_smi = self._nvidia_smi_path
         result: subprocess.CompletedProcess[str] = subprocess.run(  # noqa: S603 # nosec
             [
                 nvidia_smi,

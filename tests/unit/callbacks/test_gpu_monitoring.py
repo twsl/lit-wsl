@@ -1,3 +1,5 @@
+from types import SimpleNamespace
+
 from lightning.pytorch.utilities.exceptions import MisconfigurationException
 import pytest
 
@@ -71,3 +73,28 @@ def test_stat_keys_follow_configuration(monkeypatch: pytest.MonkeyPatch) -> None
 
     assert callback._get_gpu_stat_keys() == [("utilization.gpu", "%")]
     assert callback._get_gpu_device_stat_keys() == [("fan.speed", "%")]
+
+
+def test_get_gpu_stats_uses_nvml_when_available(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr("lit_wsl.callbacks.gpu_monitoring.shutil.which", lambda binary: "/usr/bin/nvidia-smi")
+    callback = NvidiaGPUStatsMonitor()
+
+    fake_nvml = SimpleNamespace(
+        NVML_TEMPERATURE_GPU=0,
+        nvmlDeviceGetUtilizationRates=lambda handle: SimpleNamespace(gpu=42, memory=17),
+        nvmlDeviceGetMemoryInfo=lambda handle: SimpleNamespace(
+            used=1024 * 1024 * 512,
+            free=1024 * 1024 * 1536,
+        ),
+    )
+
+    callback._nvml = fake_nvml
+    callback._nvml_handles = [object()]
+    monkeypatch.setattr(
+        "lit_wsl.callbacks.gpu_monitoring.subprocess.run",
+        lambda *args, **kwargs: (_ for _ in ()).throw(AssertionError("nvidia-smi should not be called")),
+    )
+
+    stats = callback._get_gpu_stats(["utilization.gpu", "memory.used", "memory.free", "utilization.memory"])
+
+    assert stats == [[42.0, 512.0, 1536.0, 17.0]]
