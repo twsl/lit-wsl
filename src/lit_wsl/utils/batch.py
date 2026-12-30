@@ -116,8 +116,11 @@ def compose_batch(
 
 
 def _move_nested_batch(data: Any, device: torch.device) -> Any:
+    if isinstance(data, torch.Tensor):
+        return data.to(device, non_blocking=True)
+
     if isinstance(data, TensorClass):
-        return data.to(device)
+        return data.to(device, non_blocking=True)
 
     if is_dataclass(data) and not isinstance(data, type):
         return _rebuild_dataclass(
