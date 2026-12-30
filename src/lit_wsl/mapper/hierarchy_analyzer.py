@@ -1,9 +1,13 @@
+from functools import lru_cache
 import re
 from typing import Any
 
 from lit_wsl.mapper.module_node import ModuleNode
 from lit_wsl.mapper.parameter_group import ParameterGroup
 from lit_wsl.mapper.result_types import HierarchyMetadata
+
+_CHUNK_RE = re.compile(r"[A-Z]?[a-z]+|[A-Z]+(?=[A-Z][a-z]|\b)|\d+")
+_TRAILING_DIGITS_RE = re.compile(r"(\d+)$")
 
 
 class HierarchyAnalyzer:
@@ -49,6 +53,60 @@ class HierarchyAnalyzer:
             "bn": {"batchnorm", "batch_norm", "norm"},
             "ln": {"layernorm", "layer_norm", "norm"},
         }
+
+    @staticmethod
+    @lru_cache(maxsize=4096)
+    def _split_chunks_cached(name: str) -> frozenset[str]:
+        chunks: list[str] = []
+        for part in name.split("_"):
+            chunks.extend(_CHUNK_RE.findall(part))
+        return frozenset(chunk.lower() for chunk in chunks if chunk)
+
+    @staticmethod
+    @lru_cache(maxsize=4096)
+    def _extract_numeric_indices_cached(path: str) -> tuple[int | None, ...]:
+        indices: list[int | None] = []
+        for part in path.split("."):
+            if part.isdigit():
+                indices.append(int(part))
+            else:
+                match = _TRAILING_DIGITS_RE.search(part)
+                indices.append(int(match.group(1)) if match else None)
+        return tuple(indices)
+
+    @staticmethod
+    @lru_cache(maxsize=4096)
+    def _extract_hierarchy_metadata_cached(path: str) -> HierarchyMetadata:
+        parts = path.split(".")
+        stages: list[dict[str, Any]] = []
+        all_chunks: set[str] = set()
+        numeric_indices: list[int | None] = []
+
+        for part in parts:
+            if part.isdigit():
+                idx = int(part)
+                numeric_indices.append(idx)
+                stages.append({"name": part, "index": idx, "chunks": set()})
+            else:
+                match = _TRAILING_DIGITS_RE.search(part)
+                if match:
+                    idx = int(match.group(1))
+                    name_part = part[: -len(match.group(1))]
+                    numeric_indices.append(idx)
+                    chunks = set(HierarchyAnalyzer._split_chunks_cached(name_part))
+                    stages.append({"name": name_part, "index": idx, "chunks": chunks})
+                    all_chunks.update(chunks)
+                else:
+                    chunks = set(HierarchyAnalyzer._split_chunks_cached(part))
+                    stages.append({"name": part, "index": None, "chunks": chunks})
+                    all_chunks.update(chunks)
+
+        return HierarchyMetadata(
+            depth=len(parts),
+            chunks=all_chunks,
+            numeric_indices=numeric_indices,
+            stages=stages,
+        )
 
     def build_hierarchy(self, groups: dict[str, ParameterGroup]) -> ModuleNode:
         """Build a hierarchical tree structure from parameter groups.
@@ -134,14 +192,7 @@ class HierarchyAnalyzer:
         Returns:
             Set of lowercase chunks
         """
-        parts = name.split("_")
-
-        chunks = []
-        for part in parts:
-            split_parts = re.findall(r"[A-Z]?[a-z]+|[A-Z]+(?=[A-Z][a-z]|\b)|\d+", part)
-            chunks.extend(split_parts)
-
-        return {chunk.lower() for chunk in chunks if chunk}
+        return set(HierarchyAnalyzer._split_chunks_cached(name))
 
     def are_modules_semantically_equivalent(self, module1: str, module2: str) -> bool:
         """Check if two module names are semantically equivalent.
@@ -161,8 +212,11 @@ class HierarchyAnalyzer:
         Returns:
             True if modules are semantically equivalent, with boosted score for semantic matches
         """
-        chunks1 = self.split_module_name_into_chunks(module1)
-        chunks2 = self.split_module_name_into_chunks(module2)
+        if not self.incompatible_pairs:
+            return True
+
+        chunks1 = self._split_chunks_cached(module1)
+        chunks2 = self._split_chunks_cached(module2)
         for group1, group2 in self.incompatible_pairs:
             has_group1_in_first = bool(chunks1 & group1)
             has_group2_in_first = bool(chunks1 & group2)
@@ -171,9 +225,6 @@ class HierarchyAnalyzer:
 
             if (has_group1_in_first and has_group2_in_second) or (has_group2_in_first and has_group1_in_second):
                 return False
-
-        if module1 == module2:
-            return True
 
         return True
 
@@ -267,20 +318,7 @@ class HierarchyAnalyzer:
         Returns:
             List of numeric indices in order (e.g., [0, 1])
         """
-        parts = path.split(".")
-        indices = []
-        for part in parts:
-            # Check if part is numeric or contains numeric index
-            if part.isdigit():
-                indices.append(int(part))
-            else:
-                # Check for patterns like 'stage1', 'conv2', etc.
-                match = re.search(r"(\d+)$", part)
-                if match:
-                    indices.append(int(match.group(1)))
-                else:
-                    indices.append(None)
-        return indices
+        return list(HierarchyAnalyzer._extract_numeric_indices_cached(path))
 
     def extract_hierarchy_metadata(self, path: str) -> HierarchyMetadata:
         """Extract structured hierarchy metadata from a module path.
@@ -291,37 +329,7 @@ class HierarchyAnalyzer:
         Returns:
             HierarchyMetadata dataclass with structured information
         """
-        parts = path.split(".")
-        stages = []
-        all_chunks = []
-        numeric_indices = []
-
-        for part in parts:
-            # Extract numeric index if present
-            if part.isdigit():
-                numeric_indices.append(int(part))
-                stages.append({"name": part, "index": int(part), "chunks": set()})
-            else:
-                # Check for patterns like 'stage1', 'conv2', etc.
-                match = re.search(r"(\d+)$", part)
-                if match:
-                    idx = int(match.group(1))
-                    name_part = part[: -len(match.group(1))]
-                    numeric_indices.append(idx)
-                    chunks = self.split_module_name_into_chunks(name_part)
-                    stages.append({"name": name_part, "index": idx, "chunks": chunks})
-                    all_chunks.extend(chunks)
-                else:
-                    chunks = self.split_module_name_into_chunks(part)
-                    stages.append({"name": part, "index": None, "chunks": chunks})
-                    all_chunks.extend(chunks)
-
-        return HierarchyMetadata(
-            depth=len(parts),
-            chunks=set(all_chunks),
-            numeric_indices=numeric_indices,
-            stages=stages,
-        )
+        return HierarchyAnalyzer._extract_hierarchy_metadata_cached(path)
 
     def compute_hierarchy_structure_score(
         self, source_metadata: HierarchyMetadata, target_metadata: HierarchyMetadata
