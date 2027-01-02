@@ -34,7 +34,7 @@ def extract_representation(output: Any) -> Tensor:
 
 
 @contextmanager
-def set_pretraining(module: nn.Module, mode: bool) -> Generator[nn.Module, None, None]:
+def set_pretraining(module: nn.Module, mode: bool) -> Generator[nn.Module]:
     """Temporarily set module training mode and restore it on exit.
 
     Args:

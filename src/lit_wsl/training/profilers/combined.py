@@ -264,7 +264,7 @@ class CombinedProfiler(PyTorchProfiler):
             self._log_metrics({f"{self.metric_prefix}/{stage}/{action}/duration_seconds": duration})
 
     @contextmanager
-    def torch_profile(self, action_name: str = "torch_profile") -> Generator[Any, None, None]:
+    def torch_profile(self, action_name: str = "torch_profile") -> Generator[Any]:
         """Profile a standalone action and yield the active PyTorch profiler."""
         self.start(action_name)
         completed = False

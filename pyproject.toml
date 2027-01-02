@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "lit-wsl"
-requires-python = ">=3.12"
+requires-python = ">=3.13"
 description = "My personal library of reusable Lightning components"
 readme = "README.md"
 license = { text = "MIT" }
@@ -59,9 +59,9 @@ dev = [
     "ruff>=0.17.8",
     "ty>=1.5.0",
     "bandit>=1.9.4",
-    "prek>=0.6.1",
-    "vulture>=2.16",
-    "copier>=9.19.1",
+    "prek>=0.6.2",
+    "vulture>=2.17",
+    "copier>=9.19.3",
     "ipykernel>=7.4.0",
     "ipywidgets>=8.1.9",
     "ipython>=9.19.1",
@@ -78,16 +78,10 @@ test = [
     "pytest-github-actions-annotate-failures>=0.4.3",
 ]
 docs = [
-    "mkdocs>=1.6.1",
-    "mkdocs-material>=9.8.3",
-    "mkdocs-git-revision-date-localized-plugin>=1.8.0",
-    "mkdocs-awesome-nav>=3.3.0",
-    "mkdocs-git-authors-plugin>=1.1.0",
-    "mkapi>=4.5.0",
-    "markdown-callouts>=0.4.0",
-    "pymdown-extensions>=14.0",
-    "pygments>=2.21.0",
-    "mkdocs-jupyter>=0.27.0",
+    "zensical>=0.1.8",
+    "mkdocstrings-python>=2.0.12",
+    "nbconvert>=7.2.9,<8",
+    "jupytext>=1.13.8,<2",
 ]
 debug = [
     "ipdb>=0.13.13",
@@ -268,7 +262,7 @@ skips = ['*_test.py', '*/test_*.py']
 exclude = ["notebooks/**"]
 
 [tool.ty.environment]
-python-version = "3.12"
+python-version = "3.13"
 python-platform = "linux"
 root = ["./src"]
 
