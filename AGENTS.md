@@ -156,6 +156,7 @@ Do not configure a Python environment, it is already set up.
 - No `# type: ignore` without a comment explaining why
 - Use inheritance, interfaces and protocols for good OOP code
 - Prefer `from x import y` imports; never use wildcard imports such as `from x import *`
+- Do not use `__all__` for exports in `__init__.py` files unless explicitly requested
 - Use f-strings for Python string formatting; do not use printf-style interpolation or `str.format()`
 - Prefer `pathlib.Path` over `os.path`
 

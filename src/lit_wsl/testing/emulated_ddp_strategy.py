@@ -252,7 +252,7 @@ class EmulatedDDPStrategy(DDPStrategy):
         raise ValueError(f"Unsupported emulated reduction operation: {reduce_op}")
 
     @contextmanager
-    def block_backward_sync(self) -> Generator[None, None, None]:
+    def block_backward_sync(self) -> Generator[None]:
         previous = self._backward_sync_enabled
         self._backward_sync_enabled = False
         try:
